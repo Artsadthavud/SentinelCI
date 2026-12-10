@@ -10,6 +10,7 @@ export interface RunJobContainerOptions {
   docker?: Docker;
   dockerProxyHost: string;
   egressProxyUrl: string;
+  networkName?: string;
   scanId: string;
   jobName: string;
   image: string;
@@ -132,6 +133,13 @@ export async function runJobContainer(
   const timeoutSec = Math.max(10, options.timeoutSec ?? 600);
 
   const envMap: Record<string, string> = {
+    // Job containers run with ReadonlyRootfs: true and a writable /tmp tmpfs.
+    // Point HOME/XDG/tool caches at /tmp so scanners (Semgrep, Trivy, Gitleaks)
+    // do not fail with EROFS when writing settings or cache files.
+    HOME: '/tmp',
+    XDG_CACHE_HOME: '/tmp/.cache',
+    XDG_CONFIG_HOME: '/tmp/.config',
+    SEMGREP_SETTINGS_FILE: '/tmp/semgrep-settings.yml',
     ...(options.env ?? {}),
     HTTP_PROXY: options.egressProxyUrl,
     HTTPS_PROXY: options.egressProxyUrl,
@@ -175,6 +183,7 @@ export async function runJobContainer(
       Memory: memoryMb * 1024 * 1024,
       NanoCpus: Math.floor(cpuLimit * 1_000_000_000),
       PidsLimit: 512,
+      ...(options.networkName ? { NetworkMode: options.networkName } : {}),
     },
   });
 

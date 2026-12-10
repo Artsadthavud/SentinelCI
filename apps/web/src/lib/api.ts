@@ -271,6 +271,15 @@ export const api = {
       findings: ScanFindingRecord[];
     }>(`/api/scans/${encodeURIComponent(id)}`);
   },
+  getScanJobLog(id: string, jobName: string) {
+    return apiFetch<{
+      jobName: string;
+      status: string;
+      exitCode: number | null;
+      log: string;
+      truncated: boolean;
+    }>(`/api/scans/${encodeURIComponent(id)}/jobs/${encodeURIComponent(jobName)}/logs`);
+  },
   createScan(payload: {
     repoUrl: string;
     branch: string;

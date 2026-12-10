@@ -503,6 +503,7 @@ async function handleRunScan(
         docker,
         dockerProxyHost: config.dockerProxyHost,
         egressProxyUrl: config.egressProxyUrl,
+        networkName: config.jobNetworkName,
         scanId,
         jobName: parsedJob.name,
         image: parsedJob.image.name,

@@ -6,6 +6,7 @@ export interface WorkerConfig {
   redisUrl: string;
   dockerProxyHost: string;
   egressProxyUrl: string;
+  jobNetworkName: string;
   vaultMasterKey: string;
   artifactsDir: string;
   workerConcurrency: number;
@@ -25,6 +26,7 @@ export function loadConfig(): WorkerConfig {
     redisUrl: process.env.REDIS_URL ?? 'redis://localhost:6379',
     dockerProxyHost: process.env.DOCKER_PROXY_HOST ?? 'http://127.0.0.1:2375',
     egressProxyUrl: process.env.EGRESS_PROXY_URL ?? 'http://egress-proxy:3128',
+    jobNetworkName: process.env.JOB_NETWORK_NAME ?? 'security_scanner_internal',
     vaultMasterKey: resolveVaultMasterKey(process.env),
     artifactsDir: resolve(
       process.env.ARTIFACTS_DIR ?? resolve(process.cwd(), 'artifacts'),

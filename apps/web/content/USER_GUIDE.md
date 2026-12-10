@@ -65,6 +65,7 @@
 ### 5.1 Pipeline Stages & Live Logs
 - แสดงสถานะของแต่ละ Stage และ Job แบบ Real-time (`QUEUED` → `CLONING` → `VALIDATING` → `RUNNING` → `PARSING` → `DONE`)
 - ดู Console Log ของแต่ละ Job ได้ทันทีแบบ Real-time (ค่า Secret ทุกตัวจะถูกปิดบังเป็น `[MASKED]` อัตโนมัติ)
+- เมื่อการสแกนจบแล้ว (หรือกรณี Job ล้มเหลว) สามารถคลิกเลือกชื่อ Job ในแถบด้านบนของแท็บ **Real-time Logs** เพื่อเปิดดู **Job Log ย้อนหลัง** ที่บันทึกไว้ได้ทันที
 - หากต้องการหยุดงานระหว่างรัน สามารถกดปุ่ม **Cancel Scan** ได้ทันที
 
 ### 5.2 Report Summary (ดูผลสแกนแบบ Read-only)

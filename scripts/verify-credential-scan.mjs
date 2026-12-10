@@ -123,11 +123,17 @@ async function main() {
     testRes.data?.message ?? `HTTP ${testRes.status}`,
   );
 
-  // 4. Start scan bound to the credential
+  // 4. Start scan bound to the credential (and optional templateId)
+  const templateId = process.env.E2E_TEMPLATE_ID || undefined;
   const scanRes = await api('/api/scans', {
     method: 'POST',
     token,
-    body: { repoUrl: REPO_URL, branch: BRANCH, credentialId },
+    body: {
+      repoUrl: REPO_URL,
+      branch: BRANCH,
+      credentialId,
+      ...(templateId ? { templateId } : {}),
+    },
   });
   if (!step('create scan with credentialId', scanRes.status === 201, `HTTP ${scanRes.status}`)) {
     await cleanup(token, createdTemp, credentialId);
@@ -143,9 +149,11 @@ async function main() {
   // 5. Poll until terminal state
   const deadline = Date.now() + TIMEOUT_MS;
   let scan = null;
+  let jobs = [];
   while (Date.now() < deadline) {
     const res = await api(`/api/scans/${scanId}`, { token });
     scan = res.data?.scan ?? null;
+    jobs = res.data?.jobs ?? [];
     if (scan && TERMINAL_STATUSES.has(scan.status)) break;
     await sleep(3000);
   }
@@ -163,6 +171,26 @@ async function main() {
       cloneOk && !authErr,
       cloneOk ? `commit=${scan.commitSha.slice(0, 12)}` : (scan.errorMessage ?? 'no commit sha'),
     );
+
+    if (templateId) {
+      step(
+        'pipeline completed with template',
+        scan.status === 'completed',
+        scan.status === 'completed' ? `jobs=${jobs.length}` : (scan.errorMessage ?? scan.status),
+      );
+      if (jobs.length > 0) {
+        const firstJob = jobs[0];
+        const logRes = await api(
+          `/api/scans/${scanId}/jobs/${encodeURIComponent(firstJob.jobName)}/logs`,
+          { token },
+        );
+        step(
+          'saved job log readable via API',
+          logRes.status === 200 && typeof logRes.data?.log === 'string',
+          logRes.status === 200 ? `${logRes.data.log.length} bytes` : `HTTP ${logRes.status}`,
+        );
+      }
+    }
   }
 
   await cleanup(token, createdTemp, credentialId);

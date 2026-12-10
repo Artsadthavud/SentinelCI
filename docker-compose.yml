@@ -80,6 +80,9 @@ services:
       JWT_SECRET: ${JWT_SECRET:-change-me-in-production-jwt-secret}
       DEFECTDOJO_URL: ${DEFECTDOJO_URL:-}
       DEFECTDOJO_API_TOKEN: ${DEFECTDOJO_API_TOKEN:-}
+      ARTIFACTS_DIR: /app/artifacts
+    volumes:
+      - scanner_artifacts:/app/artifacts:ro
     ports:
       - "4000:4000"
     networks:
@@ -105,6 +108,7 @@ services:
       REDIS_URL: redis://redis:6379
       DOCKER_PROXY_HOST: http://docker-proxy:2375
       EGRESS_PROXY_URL: http://egress-proxy:3128
+      JOB_NETWORK_NAME: ${JOB_NETWORK_NAME:-security_scanner_internal}
       VAULT_MASTER_KEY: ${VAULT_MASTER_KEY:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}
       ARTIFACTS_DIR: /app/artifacts
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}

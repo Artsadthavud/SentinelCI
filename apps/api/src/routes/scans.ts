@@ -1,10 +1,23 @@
+import { readFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 import type { FastifyInstance } from 'fastify';
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { credentials, scanFindings, scanJobs, scans, type Database } from '@scanner/db';
 import { authenticate } from './auth.js';
 import { validateGitUrl } from '../services/git-sync.js';
 import type { QueueService } from '../services/queue.js';
+
+const MAX_LOG_BYTES = 512 * 1024;
+
+function sanitizeFileSegment(value: string): string {
+  return value.replace(/[^a-zA-Z0-9._-]/g, '_');
+}
+
+const jobLogParamSchema = z.object({
+  id: z.string().uuid(),
+  jobName: z.string().min(1).max(200),
+});
 
 const createScanSchema = z.object({
   repoUrl: z.string().min(1),
@@ -235,6 +248,69 @@ export async function registerScanRoutes(
       request.raw.on('close', () => {
         void cleanup();
       });
+    },
+  );
+
+  app.get(
+    '/api/scans/:id/jobs/:jobName/logs',
+    { preHandler: authenticate },
+    async (request, reply) => {
+      const params = jobLogParamSchema.safeParse(request.params);
+      if (!params.success) {
+        return reply.code(400).send({ error: 'Invalid scan ID or job name' });
+      }
+
+      const [job] = await db
+        .select({
+          jobName: scanJobs.jobName,
+          status: scanJobs.status,
+          exitCode: scanJobs.exitCode,
+        })
+        .from(scanJobs)
+        .where(
+          and(
+            eq(scanJobs.scanId, params.data.id),
+            eq(scanJobs.jobName, params.data.jobName),
+          ),
+        )
+        .limit(1);
+
+      if (!job) {
+        return reply.code(404).send({ error: 'Scan job not found' });
+      }
+
+      const artifactsDir = resolve(process.env.ARTIFACTS_DIR ?? '/app/artifacts');
+      const logPath = resolve(
+        join(artifactsDir, params.data.id, 'logs', `${sanitizeFileSegment(job.jobName)}.log`),
+      );
+      if (!logPath.startsWith(`${artifactsDir}/`) && !logPath.startsWith(`${artifactsDir}\\`)) {
+        return reply.code(400).send({ error: 'Invalid log path' });
+      }
+
+      try {
+        const raw = await readFile(logPath, 'utf8');
+        const truncated = raw.length > MAX_LOG_BYTES;
+        const log = truncated ? raw.slice(-MAX_LOG_BYTES) : raw;
+        return reply.send({
+          jobName: job.jobName,
+          status: job.status,
+          exitCode: job.exitCode,
+          log,
+          truncated,
+        });
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code;
+        if (code === 'ENOENT') {
+          return reply.send({
+            jobName: job.jobName,
+            status: job.status,
+            exitCode: job.exitCode,
+            log: '',
+            truncated: false,
+          });
+        }
+        throw err;
+      }
     },
   );
 }

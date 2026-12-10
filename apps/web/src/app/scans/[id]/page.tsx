@@ -67,6 +67,11 @@ export default function ScanDetailPage() {
   );
   const [autoScroll, setAutoScroll] = useState(true);
   const logContainerRef = useRef<HTMLPreElement | null>(null);
+  const [selectedJobLog, setSelectedJobLog] = useState<string | null>(null);
+  const [jobLogContent, setJobLogContent] = useState<string>('');
+  const [jobLogLoading, setJobLogLoading] = useState(false);
+  const [jobLogTruncated, setJobLogTruncated] = useState(false);
+  const autoSelectedJobRef = useRef(false);
 
   // Report filters
   const [severityFilter, setSeverityFilter] = useState<string>('all');
@@ -164,6 +169,49 @@ export default function ScanDetailPage() {
       logContainerRef.current.scrollTop = logContainerRef.current.scrollHeight;
     }
   }, [logLines, autoScroll]);
+
+  // Auto-select failed (or first) job log when viewing a finished scan
+  useEffect(() => {
+    if (autoSelectedJobRef.current || !scan || jobs.length === 0) return;
+    if (scan.status === 'completed' || scan.status === 'failed' || scan.status === 'cancelled') {
+      const target = jobs.find((j) => j.status === 'failed') ?? jobs[0];
+      if (target) {
+        autoSelectedJobRef.current = true;
+        setSelectedJobLog(target.jobName);
+      }
+    }
+  }, [scan, jobs]);
+
+  // Fetch saved per-job log when a job is selected
+  useEffect(() => {
+    if (!scanId || !selectedJobLog) return;
+    let cancelled = false;
+    setJobLogLoading(true);
+    api
+      .getScanJobLog(scanId, selectedJobLog)
+      .then((res) => {
+        if (!cancelled) {
+          setJobLogContent(res.log);
+          setJobLogTruncated(res.truncated);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setJobLogContent(
+            `Failed to load job log: ${err instanceof Error ? err.message : 'Unknown error'}`,
+          );
+          setJobLogTruncated(false);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setJobLogLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [scanId, selectedJobLog]);
 
   const severityCounts = useMemo(() => {
     const summary = scan?.summaryCountsJson;
@@ -492,14 +540,59 @@ export default function ScanDetailPage() {
                 </div>
               </div>
 
+              {/* Job selector bar for saved logs vs live stream */}
+              {jobs.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 border-b border-slate-800 bg-surface-900/80 px-4 py-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedJobLog(null)}
+                    className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
+                      selectedJobLog === null
+                        ? 'bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-500/40'
+                        : 'bg-slate-800/70 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    Live Stream ({logLines.length})
+                  </button>
+                  {jobs.map((job) => (
+                    <button
+                      key={job.id}
+                      type="button"
+                      onClick={() => setSelectedJobLog(job.jobName)}
+                      className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition-colors ${
+                        selectedJobLog === job.jobName
+                          ? 'bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-500/40'
+                          : 'bg-slate-800/70 text-slate-300 hover:bg-slate-800'
+                      }`}
+                    >
+                      <span>{job.jobName}</span>
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[10px] ${statusBadgeClass(job.status)}`}
+                      >
+                        {job.status}
+                      </span>
+                    </button>
+                  ))}
+                  {selectedJobLog && jobLogTruncated && (
+                    <span className="text-[11px] text-amber-300">
+                      (แสดงเฉพาะ 512 KB ท้ายสุด)
+                    </span>
+                  )}
+                </div>
+              )}
+
               {/* Plain-text <pre> rendering strictly prevents HTML/XSS injection */}
               <pre
                 ref={logContainerRef}
                 className="h-[480px] overflow-auto bg-[#070b12] p-4 font-mono text-xs leading-relaxed text-slate-200 whitespace-pre-wrap break-words"
               >
-                {logLines.length > 0
-                  ? logLines.join('\n')
-                  : 'Waiting for log output from scanner worker...'}
+                {selectedJobLog
+                  ? jobLogLoading
+                    ? `Loading saved log for ${selectedJobLog}...`
+                    : jobLogContent || `No saved log output for job "${selectedJobLog}".`
+                  : logLines.length > 0
+                    ? logLines.join('\n')
+                    : 'Waiting for log output from scanner worker...'}
               </pre>
             </div>
           )}
