@@ -129,6 +129,7 @@ export interface ProjectRecord {
   defaultCredentialName?: string | null;
   scanCount?: number;
   latestScan?: ProjectLatestScan | null;
+  latestCompletedScan?: ProjectLatestScan | null;
   createdBy: string | null;
   createdAt: string;
   updatedAt: string;

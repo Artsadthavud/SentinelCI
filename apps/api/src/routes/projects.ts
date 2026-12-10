@@ -14,6 +14,7 @@ import {
 import { authenticate } from './auth.js';
 import { validateGitUrl } from '../services/git-sync.js';
 import { ensureProjectForRepo, findProjectByRepoUrl } from '../services/project-resolver.js';
+import { selectLatestCompletedScanPerProject } from '../services/dashboard-summary.js';
 
 const idParamSchema = z.object({
   id: z.string().uuid(),
@@ -107,6 +108,8 @@ export async function registerProjectRoutes(
         scansByProject.set(s.projectId, list);
       }
 
+      const latestCompletedByProject = selectLatestCompletedScanPerProject(userScans);
+
       const enriched = userProjects.map((project) => {
         const projectScans = scansByProject.get(project.id) ?? [];
         const latestScan = projectScans[0] ?? null;
@@ -120,6 +123,7 @@ export async function registerProjectRoutes(
             : null,
           scanCount: projectScans.length,
           latestScan,
+          latestCompletedScan: latestCompletedByProject.get(project.id) ?? null,
         };
       });
 

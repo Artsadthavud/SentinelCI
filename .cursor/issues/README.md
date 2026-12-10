@@ -9,7 +9,6 @@
 | ข้อ | หัวข้อ | ขนาด | สถานะ |
 |---|---|---|---|
 | — | *(ว่าง)* | — | — |
-| [006](./006-dashboard-latest-scan-per-project.md) | Security Dashboard ยึดผลสแกนล่าสุดของแต่ละโปรเจกต์ (ไม่บวกทบทุกครั้งที่สแกนซ้ำ) | M | เปิด |
 
 ## จอดไว้ (Parked)
 | ข้อ | หัวข้อ | เหตุผล |
@@ -19,6 +18,7 @@
 ## เสร็จแล้ว (Done)
 | ข้อ | หัวข้อ | หมายเหตุ |
 |---|---|---|
+| [006](./done/006-dashboard-latest-scan-per-project.md) | Security Dashboard ยึดผลสแกนล่าสุดของแต่ละโปรเจกต์ (ไม่บวกทบทุกครั้งที่สแกนซ้ำ) | `GET /api/projects` เพิ่ม `latestCompletedScan` (ฟังก์ชันเลือกผลล่าสุดที่สำเร็จ + 6 unit tests), การ์ดสรุป Dashboard นับจากผลสำเร็จล่าสุดของแต่ละโปรเจกต์เท่านั้น, ป้าย **Latest** ในตาราง, อัปเดตคู่มือ `/guide` |
 | [004](./done/004-egress-allowlist-sync-to-squid.md) | ซิงก์ Egress Allowlist จากหน้า `/settings` ไปยัง `egress-proxy` (Squid) อัตโนมัติ | เพิ่ม domain validator + atomic file sync (`egress-allowlist.ts` + 8 unit tests), ซิงก์ตอน API start และตอนบันทึก `/api/settings/policy`, shared volume `egress_dynamic` (`:rw` ที่ `api`, `:ro` ที่ `egress-proxy`), watcher `entrypoint.sh` รัน `squid -k parse && squid -k reconfigure` อัตโนมัติ, อัปเดต UI `/settings` และคู่มือ `/guide` |
 | [005](./done/005-sonarqube-local-profile-and-scan-integration.md) | รองรับการสแกนด้วย SonarQube (Profile `dev-sonar` + ปุ่ม Open SonarQube อัตโนมัติ) | เพิ่ม profile `dev-sonar` (`sonarqube:26.12.0.136340-community`) ใน `docker-compose.yml`, เพิ่ม `sonarqube` ใน `NO_PROXY`, แก้สิทธิ์ workspace สำหรับ non-root scanner (`makeWorkspaceWritable`), parser ดึง SonarQube URL จาก log ที่ mask `SONAR_HOST_URL` + URL rewriting, parser `sonarqube-issues.json`, ตัวอย่าง multi-branch `sonarqube-scan` + `sonarqube-export` ใน `/guide` และทดสอบ E2E ผ่านแล้ว |
 | [003](./done/003-scan-artifacts-download-and-html-preview.md) | ดาวน์โหลดไฟล์ Artifacts และพรีวิว `.html` (sandbox) ในหน้าผลสแกน | แท็บ Artifacts ในหน้า `/scans/[id]`, API `GET /api/scans/:id/artifacts` และ `/artifacts/file` (ป้องกัน path traversal/symlink, ซ่อน logs และ manifest), ปรับ Starter template ให้มี `artifacts: paths`, อัปเดตคู่มือ |

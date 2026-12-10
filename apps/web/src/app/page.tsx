@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import React, { useCallback, useEffect, useState } from 'react';
-import { api, ApiError, type ScanRecord } from '@/lib/api';
+import { api, ApiError, type ProjectRecord, type ScanRecord } from '@/lib/api';
 
 function statusBadgeClass(status: string): string {
   switch (status.toLowerCase()) {
@@ -26,6 +26,7 @@ function statusBadgeClass(status: string): string {
 
 export default function DashboardPage() {
   const [scans, setScans] = useState<ScanRecord[]>([]);
+  const [projects, setProjects] = useState<ProjectRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [unauthorized, setUnauthorized] = useState(false);
@@ -35,8 +36,9 @@ export default function DashboardPage() {
     setError(null);
     setUnauthorized(false);
     try {
-      const res = await api.listScans();
-      setScans(res.scans);
+      const [scanRes, projectRes] = await Promise.all([api.listScans(), api.listProjects()]);
+      setScans(scanRes.scans);
+      setProjects(projectRes.projects);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         setUnauthorized(true);
@@ -52,12 +54,18 @@ export default function DashboardPage() {
     void loadScans();
   }, [loadScans]);
 
-  const totalScans = scans.length;
+  // Summary cards use each project's latest *completed* scan only.
+  // Re-scanning a project replaces its numbers instead of adding to them.
+  const scannedProjects = projects.filter((p) => (p.scanCount ?? 0) > 0).length;
   const activeScans = scans.filter(
     (s) => s.status === 'running' || s.status === 'queued',
   ).length;
-  const completedScans = scans.filter((s) => s.status === 'completed').length;
-  const criticalHighTotal = scans.reduce((acc, s) => {
+  const latestCompletedScans = projects
+    .map((p) => p.latestCompletedScan)
+    .filter((s): s is NonNullable<typeof s> => s != null);
+  const projectsWithCompleted = latestCompletedScans.length;
+  const latestCompletedIds = new Set(latestCompletedScans.map((s) => s.id));
+  const criticalHighTotal = latestCompletedScans.reduce((acc, s) => {
     const counts = s.summaryCountsJson;
     return acc + (counts?.critical ?? 0) + (counts?.high ?? 0);
   }, 0);
@@ -113,9 +121,9 @@ export default function DashboardPage() {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-lg border border-slate-800 bg-surface-900 p-4">
           <div className="text-xs font-medium uppercase tracking-wider text-slate-400">
-            Total Scans
+            Projects Scanned
           </div>
-          <div className="mt-2 text-3xl font-bold text-white">{totalScans}</div>
+          <div className="mt-2 text-3xl font-bold text-white">{scannedProjects}</div>
         </div>
         <div className="rounded-lg border border-slate-800 bg-surface-900 p-4">
           <div className="text-xs font-medium uppercase tracking-wider text-slate-400">
@@ -125,17 +133,21 @@ export default function DashboardPage() {
         </div>
         <div className="rounded-lg border border-slate-800 bg-surface-900 p-4">
           <div className="text-xs font-medium uppercase tracking-wider text-slate-400">
-            Completed Scans
+            Projects with Completed Scan
           </div>
-          <div className="mt-2 text-3xl font-bold text-emerald-400">{completedScans}</div>
+          <div className="mt-2 text-3xl font-bold text-emerald-400">{projectsWithCompleted}</div>
         </div>
         <div className="rounded-lg border border-slate-800 bg-surface-900 p-4">
           <div className="text-xs font-medium uppercase tracking-wider text-slate-400">
-            Critical + High Findings
+            Critical + High (Latest per Project)
           </div>
           <div className="mt-2 text-3xl font-bold text-rose-400">{criticalHighTotal}</div>
         </div>
       </div>
+      <p className="-mt-3 text-xs text-slate-500">
+        Summary counts use each project&apos;s latest completed scan. Re-running a scan replaces its
+        numbers instead of adding to them. Projects without a completed scan are not counted.
+      </p>
 
       {/* Recent Scans Table */}
       <div className="overflow-hidden rounded-lg border border-slate-800 bg-surface-900">
@@ -179,6 +191,11 @@ export default function DashboardPage() {
                         >
                           {scan.repoUrl}
                         </Link>
+                        {latestCompletedIds.has(scan.id) && (
+                          <span className="ml-2 rounded bg-emerald-500/15 px-1.5 py-0.5 align-middle text-[10px] font-semibold uppercase text-emerald-300 ring-1 ring-emerald-500/40">
+                            Latest
+                          </span>
+                        )}
                         {scan.commitSha && (
                           <div className="mt-0.5 font-mono text-[11px] text-slate-500">
                             {scan.commitSha.slice(0, 10)}
