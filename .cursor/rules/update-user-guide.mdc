@@ -1,0 +1,11 @@
+---
+description: Keep docs/USER_GUIDE.md updated whenever features, routes, environment variables, or Docker setup change
+alwaysApply: true
+---
+
+# Keep User Guide Up to Date
+
+Whenever you add, modify, or remove user-facing features, API routes, UI pages, `.gitlab-ci.yml` supported syntax, security policies, environment variables, or Docker commands in this project:
+
+1. Update `docs/USER_GUIDE.md` (in Thai) in the same task/commit so the manual always reflects the current behavior.
+2. Keep instructions concrete, accurate, and aligned with actual ports, URLs, and commands in `docker-compose.yml`.
