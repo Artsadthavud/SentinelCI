@@ -1,0 +1,122 @@
+import { integer, jsonb, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+
+export type UserRole = 'admin' | 'member';
+export type CredentialType = 'git_pat' | 'git_ssh' | 'scanner_secret';
+
+export interface ScanSummaryCounts {
+  critical?: number;
+  high?: number;
+  medium?: number;
+  low?: number;
+  info?: number;
+  total?: number;
+}
+
+export interface ResourceLimitsConfig {
+  cpuLimit?: number;
+  memoryMb?: number;
+  timeoutSeconds?: number;
+  maxConcurrentScans?: number;
+}
+
+export interface DefectDojoConfig {
+  url?: string;
+  productName?: string;
+  credentialId?: string;
+  enabled?: boolean;
+}
+
+export const users = pgTable('users', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  email: text('email').notNull().unique(),
+  passwordHash: text('password_hash').notNull(),
+  role: text('role').$type<UserRole>().notNull().default('member'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const credentials = pgTable('credentials', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  name: text('name').notNull(),
+  type: text('type').$type<CredentialType>().notNull(),
+  encryptedPayload: text('encrypted_payload').notNull(),
+  createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const templateSources = pgTable('template_sources', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  name: text('name').notNull(),
+  gitUrl: text('git_url').notNull(),
+  branch: text('branch').notNull().default('main'),
+  credentialId: uuid('credential_id').references(() => credentials.id, { onDelete: 'set null' }),
+  lastCommitSha: text('last_commit_sha'),
+  lastSyncedAt: timestamp('last_synced_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const templates = pgTable('templates', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  sourceId: uuid('source_id').references(() => templateSources.id, { onDelete: 'set null' }),
+  folderPath: text('folder_path').notNull(),
+  name: text('name').notNull(),
+  yamlContent: text('yaml_content').notNull(),
+  commitSha: text('commit_sha'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const scans = pgTable('scans', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  repoUrl: text('repo_url').notNull(),
+  branch: text('branch').notNull(),
+  commitSha: text('commit_sha'),
+  templateId: uuid('template_id').references(() => templates.id, { onDelete: 'set null' }),
+  mergedYaml: text('merged_yaml'),
+  status: text('status').notNull().default('queued'),
+  summaryCountsJson: jsonb('summary_counts_json').$type<ScanSummaryCounts>(),
+  defectdojoEngagementUrl: text('defectdojo_engagement_url'),
+  sonarqubeUrl: text('sonarqube_url'),
+  errorMessage: text('error_message'),
+  startedAt: timestamp('started_at', { withTimezone: true }),
+  finishedAt: timestamp('finished_at', { withTimezone: true }),
+  createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const scanJobs = pgTable('scan_jobs', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  scanId: uuid('scan_id')
+    .notNull()
+    .references(() => scans.id, { onDelete: 'cascade' }),
+  stage: text('stage').notNull(),
+  jobName: text('job_name').notNull(),
+  image: text('image').notNull(),
+  status: text('status').notNull().default('pending'),
+  exitCode: integer('exit_code'),
+  logPath: text('log_path'),
+  startedAt: timestamp('started_at', { withTimezone: true }),
+  finishedAt: timestamp('finished_at', { withTimezone: true }),
+});
+
+export const scanFindings = pgTable('scan_findings', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  scanId: uuid('scan_id')
+    .notNull()
+    .references(() => scans.id, { onDelete: 'cascade' }),
+  tool: text('tool').notNull(),
+  severity: text('severity').notNull(),
+  title: text('title').notNull(),
+  filePath: text('file_path'),
+  line: integer('line'),
+  ruleId: text('rule_id'),
+  description: text('description'),
+});
+
+export const systemPolicies = pgTable('system_policies', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  key: text('key').notNull().unique().default('default'),
+  imageAllowlist: jsonb('image_allowlist').$type<string[]>().notNull().default([]),
+  egressAllowlist: jsonb('egress_allowlist').$type<string[]>().notNull().default([]),
+  resourceLimits: jsonb('resource_limits').$type<ResourceLimitsConfig>().notNull().default({}),
+  defectdojoConfig: jsonb('defectdojo_config').$type<DefectDojoConfig>().notNull().default({}),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
