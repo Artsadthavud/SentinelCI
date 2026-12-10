@@ -8,7 +8,7 @@ import {
 } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import { Worker, type Job } from 'bullmq';
-import { eq } from 'drizzle-orm';
+import { and, eq, ne } from 'drizzle-orm';
 import { Redis } from 'ioredis';
 import {
   createDb,
@@ -16,6 +16,7 @@ import {
   decryptSecret,
   parseGitPatPayload,
   parseGitSshPayload,
+  projects,
   scanFindings,
   scanJobs,
   scans,
@@ -35,7 +36,11 @@ import {
 } from './artifacts.js';
 import { safeGitClone, type GitCloneCredentials } from './clone.js';
 import { loadConfig, type WorkerConfig } from './config.js';
-import { importToDefectDojo } from './defectdojo.js';
+import {
+  buildDefectDojoProjectLabel,
+  deriveProductName,
+  importToDefectDojo,
+} from './defectdojo.js';
 import {
   cleanupOrphanContainers,
   createDockerClient,
@@ -43,7 +48,7 @@ import {
   removeScanContainers,
   runJobContainer,
 } from './runner.js';
-import { extractSonarQubeUrlFromLog } from './sonarqube.js';
+import { extractSonarQubeUrlFromLog, toProjectSlug } from './sonarqube.js';
 import { makeWorkspaceWritable } from './workspace-permissions.js';
 import type Docker from 'dockerode';
 
@@ -66,6 +71,7 @@ interface ResolvedSecrets {
 interface DojoManifest {
   scanId: string;
   repoUrl: string;
+  projectName?: string;
   branch: string;
   commitSha?: string;
   items: DojoImportItem[];
@@ -226,10 +232,37 @@ async function resolveDefectDojoToken(
   }
 }
 
+async function resolveProjectName(
+  db: Database,
+  projectId: string | null | undefined,
+): Promise<string | undefined> {
+  if (!projectId) {
+    return undefined;
+  }
+  const [project] = await db
+    .select({ name: projects.name, repoUrl: projects.repoUrl })
+    .from(projects)
+    .where(eq(projects.id, projectId))
+    .limit(1);
+  if (!project?.name?.trim()) {
+    return undefined;
+  }
+
+  // Another project with the same name but a different repo would merge into one DefectDojo product.
+  const [clash] = await db
+    .select({ id: projects.id })
+    .from(projects)
+    .where(and(eq(projects.name, project.name), ne(projects.repoUrl, project.repoUrl)))
+    .limit(1);
+
+  return buildDefectDojoProjectLabel(project.name, project.repoUrl, Boolean(clash));
+}
+
 async function syncItemsToDefectDojo(
   db: Database,
   dojoConfig: DefectDojoConfig,
   vaultMasterKey: string,
+  defectdojoPublicUrl: string,
   manifest: DojoManifest,
   redisPub: Redis,
 ): Promise<string | undefined> {
@@ -254,14 +287,17 @@ async function syncItemsToDefectDojo(
     const result = await importToDefectDojo(
       {
         url: dojoConfig.url,
+        publicUrl: defectdojoPublicUrl,
         apiToken,
         productName: dojoConfig.productName,
       },
       {
         repoUrl: manifest.repoUrl,
+        projectName: manifest.projectName,
         scanId: manifest.scanId,
         filePath: item.filePath,
         scanType: item.scanType,
+        tool: item.tool,
         branch: manifest.branch,
         commitSha: manifest.commitSha,
       },
@@ -490,6 +526,9 @@ async function handleRunScan(
         status: 'running',
       });
 
+      const resolvedProjectName =
+        (await resolveProjectName(db, scan.projectId)) ??
+        deriveProductName(scan.repoUrl);
       const mergedEnv: Record<string, string> = {
         ...resolvedSecrets.scannerEnv,
         ...pipeline.variables,
@@ -497,6 +536,8 @@ async function handleRunScan(
         CI: 'true',
         CI_COMMIT_SHA: commitSha,
         CI_COMMIT_BRANCH: scan.branch,
+        CI_PROJECT_NAME: resolvedProjectName,
+        CI_PROJECT_PATH_SLUG: toProjectSlug(resolvedProjectName),
         CI_JOB_NAME: parsedJob.name,
         CI_JOB_STAGE: parsedJob.stage,
       };
@@ -605,9 +646,11 @@ async function handleRunScan(
       );
     }
 
+    const projectName = await resolveProjectName(db, scan.projectId);
     const manifest: DojoManifest = {
       scanId,
       repoUrl: scan.repoUrl,
+      projectName,
       branch: scan.branch,
       commitSha,
       items: extracted.dojoItems,
@@ -627,6 +670,7 @@ async function handleRunScan(
           db,
           dojoConfig,
           config.vaultMasterKey,
+          config.defectdojoPublicUrl,
           manifest,
           redisPub,
         );
@@ -725,11 +769,15 @@ async function handleRetryDojo(
   const manifestPath = join(config.artifactsDir, scanId, DOJO_MANIFEST_FILENAME);
   const rawManifest = await readFile(manifestPath, 'utf8');
   const manifest = JSON.parse(rawManifest) as DojoManifest;
+  if (!manifest.projectName && scan.projectId) {
+    manifest.projectName = await resolveProjectName(db, scan.projectId);
+  }
 
   const engagementUrl = await syncItemsToDefectDojo(
     db,
     dojoConfig,
     config.vaultMasterKey,
+    config.defectdojoPublicUrl,
     manifest,
     redisPub,
   );
