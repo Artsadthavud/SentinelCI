@@ -20,6 +20,9 @@ trivy-fs:
   image: aquasec/trivy:latest
   script:
     - trivy fs --format json --output trivy-report.json .
+  artifacts:
+    paths:
+      - trivy-report.json
 `;
 
 export default function TemplatesPage() {

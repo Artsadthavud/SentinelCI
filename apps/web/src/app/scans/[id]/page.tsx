@@ -7,12 +7,38 @@ import {
   api,
   ApiError,
   createScanLogEventSource,
+  fetchScanArtifactBlob,
+  type ScanArtifactRecord,
   type ScanFindingRecord,
   type ScanJobRecord,
   type ScanRecord,
 } from '@/lib/api';
 
-type ActiveTab = 'logs' | 'report';
+type ActiveTab = 'logs' | 'artifacts' | 'report';
+
+interface ArtifactPreviewState {
+  name: string;
+  path: string;
+  blob: Blob;
+  url: string;
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
 
 function statusBadgeClass(status: string): string {
   switch (status.toLowerCase()) {
@@ -81,6 +107,13 @@ export default function ScanDetailPage() {
   const [cancelling, setCancelling] = useState(false);
   const [retryingDojo, setRetryingDojo] = useState(false);
 
+  // Artifacts
+  const [artifacts, setArtifacts] = useState<ScanArtifactRecord[]>([]);
+  const [artifactsLoading, setArtifactsLoading] = useState(false);
+  const [artifactsError, setArtifactsError] = useState<string | null>(null);
+  const [artifactBusyPath, setArtifactBusyPath] = useState<string | null>(null);
+  const [artifactPreview, setArtifactPreview] = useState<ArtifactPreviewState | null>(null);
+
   const fetchScan = useCallback(async () => {
     if (!scanId) return;
     try {
@@ -114,6 +147,55 @@ export default function ScanDetailPage() {
     }, 4000);
     return () => clearInterval(timer);
   }, [scan, fetchScan]);
+
+  // Load artifact list once the scan is known and again whenever its status changes
+  // (artifacts are only extracted when the pipeline finishes).
+  const scanStatus = scan?.status;
+  useEffect(() => {
+    if (!scanId || !scanStatus) return;
+    let cancelled = false;
+    setArtifactsLoading(true);
+    api
+      .listScanArtifacts(scanId)
+      .then((res) => {
+        if (!cancelled) {
+          setArtifacts(res.artifacts);
+          setArtifactsError(null);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setArtifactsError(err instanceof Error ? err.message : 'Failed to load artifacts');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setArtifactsLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [scanId, scanStatus]);
+
+  // Release the preview object URL when the preview closes or is replaced
+  useEffect(() => {
+    if (!artifactPreview) return;
+    const url = artifactPreview.url;
+    return () => URL.revokeObjectURL(url);
+  }, [artifactPreview]);
+
+  // Close the preview modal with the Escape key
+  useEffect(() => {
+    if (!artifactPreview) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setArtifactPreview(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [artifactPreview]);
 
   // Real-time SSE log subscription
   useEffect(() => {
@@ -289,6 +371,41 @@ export default function ScanDetailPage() {
       setError(err instanceof Error ? err.message : 'Failed to queue DefectDojo retry');
     } finally {
       setRetryingDojo(false);
+    }
+  }
+
+  async function handleDownloadArtifact(item: ScanArtifactRecord) {
+    if (!scanId) return;
+    setArtifactBusyPath(item.path);
+    setArtifactsError(null);
+    try {
+      const blob = await fetchScanArtifactBlob(scanId, item.path, 'download');
+      triggerBlobDownload(blob, item.name);
+    } catch (err) {
+      setArtifactsError(err instanceof Error ? err.message : 'Failed to download artifact');
+    } finally {
+      setArtifactBusyPath(null);
+    }
+  }
+
+  async function handlePreviewArtifact(item: ScanArtifactRecord) {
+    if (!scanId) return;
+    setArtifactBusyPath(item.path);
+    setArtifactsError(null);
+    try {
+      const raw = await fetchScanArtifactBlob(scanId, item.path, 'preview');
+      // Re-wrap with an explicit HTML type; the iframe `sandbox` attribute blocks scripts.
+      const blob = new Blob([raw], { type: 'text/html' });
+      setArtifactPreview({
+        name: item.name,
+        path: item.path,
+        blob,
+        url: URL.createObjectURL(blob),
+      });
+    } catch (err) {
+      setArtifactsError(err instanceof Error ? err.message : 'Failed to preview artifact');
+    } finally {
+      setArtifactBusyPath(null);
     }
   }
 
@@ -490,6 +607,17 @@ export default function ScanDetailPage() {
               </button>
               <button
                 type="button"
+                onClick={() => setActiveTab('artifacts')}
+                className={`border-b-2 pb-3 text-sm font-medium transition-colors ${
+                  activeTab === 'artifacts'
+                    ? 'border-cyan-400 text-cyan-300'
+                    : 'border-transparent text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Artifacts ({artifacts.length})
+              </button>
+              <button
+                type="button"
                 onClick={() => setActiveTab('report')}
                 className={`border-b-2 pb-3 text-sm font-medium transition-colors ${
                   activeTab === 'report'
@@ -594,6 +722,89 @@ export default function ScanDetailPage() {
                     ? logLines.join('\n')
                     : 'Waiting for log output from scanner worker...'}
               </pre>
+            </div>
+          )}
+
+          {/* Tab Content: Artifacts (download & sandboxed HTML preview) */}
+          {activeTab === 'artifacts' && (
+            <div className="overflow-hidden rounded-lg border border-slate-800 bg-surface-900">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-surface-800/70 px-4 py-2.5 text-xs">
+                <span className="font-medium text-slate-200">Scan Artifacts</span>
+                <span className="text-slate-400">
+                  ไฟล์ที่ประกาศใน <code className="font-mono text-slate-300">artifacts: paths:</code>
+                </span>
+              </div>
+
+              {artifactsError && (
+                <div className="m-4 rounded-md border border-rose-500/40 bg-rose-950/30 p-3 text-xs text-rose-200">
+                  {artifactsError}
+                </div>
+              )}
+
+              {artifactsLoading && artifacts.length === 0 ? (
+                <div className="p-8 text-center text-sm text-slate-400">Loading artifacts...</div>
+              ) : artifacts.length === 0 ? (
+                <div className="p-8 text-center text-sm text-slate-400">
+                  ยังไม่มีไฟล์ artifacts สำหรับการสแกนนี้ (ต้องประกาศ <code className="font-mono">artifacts: paths:</code> ใน
+                  <code className="font-mono"> .gitlab-ci.yml</code> และสแกนจบแล้ว)
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="min-w-full divide-y divide-slate-800 text-left text-xs">
+                    <thead className="bg-surface-800/70 uppercase text-slate-400">
+                      <tr>
+                        <th className="px-4 py-3 font-medium">File</th>
+                        <th className="px-4 py-3 font-medium">Type</th>
+                        <th className="px-4 py-3 font-medium">Size</th>
+                        <th className="px-4 py-3 font-medium">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/80">
+                      {artifacts.map((item) => {
+                        const busy = artifactBusyPath === item.path;
+                        return (
+                          <tr key={item.path} className="hover:bg-surface-800/40">
+                            <td className="px-4 py-3 align-top">
+                              <div className="font-mono text-white">{item.name}</div>
+                              <div className="mt-0.5 break-all font-mono text-[11px] text-slate-500">
+                                {item.path}
+                              </div>
+                            </td>
+                            <td className="px-4 py-3 align-top font-mono text-slate-300">
+                              {item.contentType.split(';')[0]}
+                            </td>
+                            <td className="whitespace-nowrap px-4 py-3 align-top font-mono text-slate-300">
+                              {formatBytes(item.sizeBytes)}
+                            </td>
+                            <td className="px-4 py-3 align-top">
+                              <div className="flex flex-wrap gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDownloadArtifact(item)}
+                                  disabled={busy}
+                                  className="rounded-md border border-slate-700 bg-surface-800 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:bg-surface-700 disabled:opacity-50"
+                                >
+                                  Download
+                                </button>
+                                {item.previewable && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handlePreviewArtifact(item)}
+                                    disabled={busy}
+                                    className="rounded-md bg-cyan-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-cyan-500 disabled:opacity-50"
+                                  >
+                                    {busy ? 'Loading...' : 'Preview'}
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           )}
 
@@ -731,6 +942,55 @@ export default function ScanDetailPage() {
             </div>
           )}
         </>
+      )}
+
+      {artifactPreview && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-2 sm:p-6"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Preview ${artifactPreview.name}`}
+          onClick={() => setArtifactPreview(null)}
+        >
+          <div
+            className="flex h-[85vh] w-full max-w-6xl flex-col overflow-hidden rounded-lg border border-slate-700 bg-surface-900 shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-4 py-3">
+              <div className="min-w-0 flex-1">
+                <div className="truncate font-mono text-xs text-white" title={artifactPreview.path}>
+                  {artifactPreview.name}
+                </div>
+                <div className="text-[11px] text-amber-300">
+                  Sandbox preview: ปิด script และการเข้าถึง session ของ SentinelCI
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => triggerBlobDownload(artifactPreview.blob, artifactPreview.name)}
+                  className="rounded-md border border-slate-700 bg-surface-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-surface-700"
+                >
+                  Download
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setArtifactPreview(null)}
+                  className="rounded-md bg-slate-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-600"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+            {/* Empty sandbox attribute = no scripts, no same-origin access, no forms, no top navigation */}
+            <iframe
+              title={`Preview of ${artifactPreview.name}`}
+              src={artifactPreview.url}
+              sandbox=""
+              className="min-h-0 w-full flex-1 bg-white"
+            />
+          </div>
+        </div>
       )}
     </div>
   );
