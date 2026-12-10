@@ -41,6 +41,7 @@ export default function NewScanPage() {
   const [validating, setValidating] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [prefillNotice, setPrefillNotice] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -54,6 +55,36 @@ export default function NewScanPage() {
         if (!active) return;
         setCredentials(credRes.credentials);
         setTemplates(tmplRes.templates);
+
+        // Prefill form from a previous scan (?from=<scanId>) for "สแกนอีกครั้ง"
+        const fromScanId = new URLSearchParams(window.location.search).get('from');
+        if (fromScanId) {
+          try {
+            const prev = await api.getScan(fromScanId);
+            if (!active) return;
+            const { scan: prevScan } = prev;
+            setRepoUrl(prevScan.repoUrl);
+            setBranch(prevScan.branch);
+            if (
+              prevScan.credentialId &&
+              credRes.credentials.some((c) => c.id === prevScan.credentialId)
+            ) {
+              setCredentialId(prevScan.credentialId);
+            }
+            if (
+              prevScan.templateId &&
+              tmplRes.templates.some((t) => t.id === prevScan.templateId)
+            ) {
+              setSelectedTemplateId(prevScan.templateId);
+            }
+            setPrefillNotice(
+              'กรอก Repo, Branch, Credential และ Template จากการสแกนเดิมให้แล้ว ตรวจสอบก่อนกด Start Scan',
+            );
+          } catch (err) {
+            if (!active) return;
+            setError(err instanceof Error ? err.message : 'ไม่สามารถโหลดข้อมูลการสแกนเดิมได้');
+          }
+        }
       } catch (err) {
         if (!active) return;
         if (err instanceof ApiError && err.status === 401) {
@@ -178,6 +209,12 @@ export default function NewScanPage() {
       {error && (
         <div className="rounded-lg border border-rose-500/40 bg-rose-950/30 p-4 text-sm text-rose-200">
           {error}
+        </div>
+      )}
+
+      {prefillNotice && (
+        <div className="rounded-lg border border-cyan-500/40 bg-cyan-950/30 p-4 text-sm text-cyan-200">
+          {prefillNotice}
         </div>
       )}
 

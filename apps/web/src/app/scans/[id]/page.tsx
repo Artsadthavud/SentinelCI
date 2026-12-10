@@ -244,7 +244,8 @@ export default function ScanDetailPage() {
     }
   }
 
-  const canCancel = scan && scan.status !== 'completed' && scan.status !== 'cancelled';
+  const canCancel =
+    scan && (scan.status === 'queued' || scan.status === 'running');
 
   return (
     <div className="mx-auto max-w-7xl space-y-6">
@@ -331,6 +332,15 @@ export default function ScanDetailPage() {
             >
               {cancelling ? 'Cancelling...' : 'Cancel Scan'}
             </button>
+          )}
+
+          {scan && !canCancel && (
+            <Link
+              href={`/scans/new?from=${encodeURIComponent(scan.id)}`}
+              className="rounded-md bg-cyan-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-cyan-500"
+            >
+              สแกนอีกครั้ง
+            </Link>
           )}
         </div>
       </div>

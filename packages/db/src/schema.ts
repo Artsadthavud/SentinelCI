@@ -73,6 +73,7 @@ export const scans = pgTable('scans', {
   branch: text('branch').notNull(),
   commitSha: text('commit_sha'),
   templateId: uuid('template_id').references(() => templates.id, { onDelete: 'set null' }),
+  credentialId: uuid('credential_id').references(() => credentials.id, { onDelete: 'set null' }),
   mergedYaml: text('merged_yaml'),
   status: text('status').notNull().default('queued'),
   summaryCountsJson: jsonb('summary_counts_json').$type<ScanSummaryCounts>(),

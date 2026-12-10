@@ -15,6 +15,8 @@ import {
   createDb,
   credentials,
   decryptSecret,
+  parseGitPatPayload,
+  parseGitSshPayload,
   scanFindings,
   scanJobs,
   scans,
@@ -32,7 +34,7 @@ import {
   extractSafeArtifacts,
   type DojoImportItem,
 } from './artifacts.js';
-import { safeGitClone } from './clone.js';
+import { safeGitClone, type GitCloneCredentials } from './clone.js';
 import { loadConfig, type WorkerConfig } from './config.js';
 import { importToDefectDojo } from './defectdojo.js';
 import {
@@ -55,7 +57,7 @@ interface ScanJobPayload {
 }
 
 interface ResolvedSecrets {
-  gitToken?: string;
+  gitCreds?: GitCloneCredentials;
   scannerEnv: Record<string, string>;
   secretsToMask: string[];
 }
@@ -126,9 +128,10 @@ function extractTokenFromPayload(plaintext: string): string | undefined {
 async function loadResolvedSecrets(
   db: Database,
   vaultMasterKey: string,
+  scanCredentialId?: string | null,
 ): Promise<ResolvedSecrets> {
   const rows = await db.select().from(credentials);
-  let gitToken: string | undefined;
+  let gitCreds: GitCloneCredentials | undefined;
   const scannerEnv: Record<string, string> = {};
   const secretsToMask: string[] = [];
 
@@ -140,15 +143,35 @@ async function loadResolvedSecrets(
       continue;
     }
 
-    if (row.type === 'git_pat') {
-      const token = extractTokenFromPayload(plaintext);
-      if (token) {
-        if (!gitToken) {
-          gitToken = token;
+    // Only use the credential explicitly selected for this scan for git clone (no unsafe fallback)
+    if (scanCredentialId && row.id === scanCredentialId) {
+      if (row.type === 'git_pat') {
+        const pat = parseGitPatPayload(plaintext);
+        if (pat?.token) {
+          gitCreds = {
+            type: 'git_pat',
+            username: pat.username,
+            token: pat.token,
+          };
+          secretsToMask.push(pat.token);
         }
-        secretsToMask.push(token);
+      } else if (row.type === 'git_ssh') {
+        const ssh = parseGitSshPayload(plaintext);
+        if (ssh?.privateKey) {
+          gitCreds = {
+            type: 'git_ssh',
+            privateKey: ssh.privateKey,
+            passphrase: ssh.passphrase,
+          };
+          secretsToMask.push(ssh.privateKey);
+          if (ssh.passphrase) {
+            secretsToMask.push(ssh.passphrase);
+          }
+        }
       }
-    } else if (row.type === 'scanner_secret') {
+    }
+
+    if (row.type === 'scanner_secret') {
       const parsed = parseCredentialPayload(plaintext);
       if (typeof parsed === 'string' && parsed.length > 0) {
         const envName = row.name
@@ -169,7 +192,7 @@ async function loadResolvedSecrets(
     }
   }
 
-  return { gitToken, scannerEnv, secretsToMask };
+  return { gitCreds, scannerEnv, secretsToMask };
 }
 
 async function resolveDefectDojoToken(
@@ -330,6 +353,7 @@ async function handleRunScan(
     const resolvedSecrets = await loadResolvedSecrets(
       db,
       config.vaultMasterKey,
+      scan.credentialId,
     );
     secretsToMask = resolvedSecrets.secretsToMask;
 
@@ -346,7 +370,7 @@ async function handleRunScan(
       scan.repoUrl,
       scan.branch,
       workspaceDir,
-      resolvedSecrets.gitToken,
+      resolvedSecrets.gitCreds,
     );
 
     await db

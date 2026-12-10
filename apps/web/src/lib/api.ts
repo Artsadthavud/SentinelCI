@@ -70,6 +70,7 @@ export interface ScanRecord {
   branch: string;
   commitSha: string | null;
   templateId: string | null;
+  credentialId?: string | null;
   mergedYaml: string | null;
   status: string;
   summaryCountsJson: ScanSummaryCounts | null;

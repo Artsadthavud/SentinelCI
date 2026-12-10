@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
-import { scanFindings, scanJobs, scans, type Database } from '@scanner/db';
+import { credentials, scanFindings, scanJobs, scans, type Database } from '@scanner/db';
 import { authenticate } from './auth.js';
 import { validateGitUrl } from '../services/git-sync.js';
 import type { QueueService } from '../services/queue.js';
@@ -10,6 +10,7 @@ const createScanSchema = z.object({
   repoUrl: z.string().min(1),
   branch: z.string().min(1).max(120).default('main'),
   templateId: z.string().uuid().optional().nullable(),
+  credentialId: z.string().uuid().optional().nullable(),
 });
 
 const idParamSchema = z.object({
@@ -41,12 +42,24 @@ export async function registerScanRoutes(
         });
       }
 
+      if (parsed.data.credentialId) {
+        const [cred] = await db
+          .select({ id: credentials.id })
+          .from(credentials)
+          .where(eq(credentials.id, parsed.data.credentialId))
+          .limit(1);
+        if (!cred) {
+          return reply.code(400).send({ error: 'Selected credential not found' });
+        }
+      }
+
       const [created] = await db
         .insert(scans)
         .values({
           repoUrl: safeRepoUrl,
           branch: parsed.data.branch.trim(),
           templateId: parsed.data.templateId ?? null,
+          credentialId: parsed.data.credentialId ?? null,
           status: 'queued',
           createdBy: request.user.id,
         })

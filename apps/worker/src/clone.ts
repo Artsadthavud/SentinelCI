@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -10,6 +11,10 @@ const ALLOWED_PROTOCOLS = new Set(['https:', 'ssh:']);
 export interface SafeCloneResult {
   commitSha: string;
 }
+
+export type GitCloneCredentials =
+  | { type: 'git_pat'; username?: string; token: string }
+  | { type: 'git_ssh'; privateKey: string; passphrase?: string };
 
 export function validateCloneUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim();
@@ -40,13 +45,17 @@ export function validateCloneUrl(rawUrl: string): string {
   return parsed.toString();
 }
 
-function injectHttpsToken(sanitizedUrl: string, gitToken?: string): string {
+function injectHttpsToken(
+  sanitizedUrl: string,
+  gitToken?: string,
+  gitUsername?: string,
+): string {
   if (!gitToken) {
     return sanitizedUrl;
   }
   const parsed = new URL(sanitizedUrl);
   if (parsed.protocol === 'https:') {
-    parsed.username = 'oauth2';
+    parsed.username = encodeURIComponent(gitUsername?.trim() || 'oauth2');
     parsed.password = encodeURIComponent(gitToken);
   }
   return parsed.toString();
@@ -103,7 +112,7 @@ export async function safeGitClone(
   repoUrl: string,
   branch: string,
   targetDir: string,
-  gitToken?: string,
+  gitCreds?: GitCloneCredentials,
 ): Promise<SafeCloneResult> {
   const sanitizedUrl = validateCloneUrl(repoUrl);
   const safeBranch = branch.trim();
@@ -111,13 +120,23 @@ export async function safeGitClone(
     throw new Error('Invalid branch name');
   }
 
-  const cloneUrl = injectHttpsToken(sanitizedUrl, gitToken);
+  const gitToken = gitCreds?.type === 'git_pat' ? gitCreds.token : undefined;
+  const gitUsername = gitCreds?.type === 'git_pat' ? gitCreds.username : undefined;
+  const cloneUrl = injectHttpsToken(sanitizedUrl, gitToken, gitUsername);
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     GIT_TERMINAL_PROMPT: '0',
   };
 
+  let sshKeyDir: string | undefined;
   try {
+    if (gitCreds?.type === 'git_ssh' && gitCreds.privateKey) {
+      sshKeyDir = await mkdtemp(join(tmpdir(), 'scanner-ssh-'));
+      const keyPath = join(sshKeyDir, 'id_key');
+      await writeFile(keyPath, gitCreds.privateKey, { mode: 0o600 });
+      env.GIT_SSH_COMMAND = `ssh -i "${keyPath}" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o BatchMode=yes`;
+    }
+
     await execFileAsync(
       'git',
       [
@@ -141,8 +160,11 @@ export async function safeGitClone(
     const rawMsg = err instanceof Error ? err.message : String(err);
     throw new Error(`Git clone failed: ${redactToken(rawMsg, gitToken)}`);
   } finally {
-    // Always attempt to scrub any embedded token from .git/config
+    // Always attempt to scrub any embedded token from .git/config and remove temp SSH key
     await stripEmbeddedTokenFromGitConfig(targetDir, sanitizedUrl, gitToken);
+    if (sshKeyDir) {
+      await rm(sshKeyDir, { recursive: true, force: true });
+    }
   }
 
   const { stdout } = await execFileAsync('git', ['rev-parse', 'HEAD'], {
