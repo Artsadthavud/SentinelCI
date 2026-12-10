@@ -381,13 +381,113 @@ export async function fetchEngagementReportBlob(
   return { blob, filename };
 }
 
-export function createScanLogEventSource(scanId: string): EventSource {
-  const token = getAuthToken();
-  const url = new URL(`${API_BASE_URL}/api/scans/${encodeURIComponent(scanId)}/logs/stream`);
-  if (token) {
-    url.searchParams.set('token', token);
+export interface ScanLogStreamHandlers {
+  onConnected: (data: string) => void;
+  onMessage: (data: string) => void;
+  onStatusChange: (status: 'connecting' | 'connected' | 'disconnected') => void;
+}
+
+const SSE_RECONNECT_DELAY_MS = 3000;
+
+/**
+ * Subscribe to the scan live log SSE stream.
+ *
+ * Uses `fetch` (not `EventSource`) so the JWT is sent in the `Authorization`
+ * header instead of the URL query string, which would otherwise leak the token
+ * into API access logs. Reconnects automatically until the returned cleanup
+ * function is called.
+ */
+export function subscribeScanLogStream(
+  scanId: string,
+  handlers: ScanLogStreamHandlers,
+): () => void {
+  let stopped = false;
+  let controller: AbortController | null = null;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const connect = async (): Promise<void> => {
+    if (stopped) return;
+    handlers.onStatusChange('connecting');
+    controller = new AbortController();
+    const headers = new Headers({ Accept: 'text/event-stream' });
+    const token = getAuthToken();
+    if (token) {
+      headers.set('Authorization', `Bearer ${token}`);
+    }
+
+    try {
+      const response = await fetch(
+        `${API_BASE_URL}/api/scans/${encodeURIComponent(scanId)}/logs/stream`,
+        { headers, signal: controller.signal, cache: 'no-store' },
+      );
+      if (!response.ok || !response.body) {
+        throw new Error(`SSE request failed with status ${response.status}`);
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      while (!stopped) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        let boundary = buffer.indexOf('\n\n');
+        while (boundary !== -1) {
+          const block = buffer.slice(0, boundary);
+          buffer = buffer.slice(boundary + 2);
+          dispatchSseBlock(block, handlers);
+          boundary = buffer.indexOf('\n\n');
+        }
+      }
+    } catch {
+      // Aborted on cleanup or a network/HTTP error; reconnect below if still active.
+    }
+
+    if (stopped) return;
+    handlers.onStatusChange('disconnected');
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      void connect();
+    }, SSE_RECONNECT_DELAY_MS);
+  };
+
+  void connect();
+
+  return () => {
+    stopped = true;
+    if (reconnectTimer !== null) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    controller?.abort();
+    handlers.onStatusChange('disconnected');
+  };
+}
+
+function dispatchSseBlock(block: string, handlers: ScanLogStreamHandlers): void {
+  let eventName = 'message';
+  const dataLines: string[] = [];
+
+  for (const rawLine of block.split('\n')) {
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+    if (line === '' || line.startsWith(':')) continue; // comments / heartbeat
+    const colon = line.indexOf(':');
+    const field = colon === -1 ? line : line.slice(0, colon);
+    const value = colon === -1 ? '' : line.slice(colon + 1).replace(/^ /, '');
+    if (field === 'event') eventName = value;
+    if (field === 'data') dataLines.push(value);
   }
-  return new EventSource(url.toString(), { withCredentials: true });
+
+  if (dataLines.length === 0) return;
+  const data = dataLines.join('\n');
+  handlers.onStatusChange('connected');
+  if (eventName === 'connected') {
+    handlers.onConnected(data);
+  } else {
+    handlers.onMessage(data);
+  }
 }
 
 export const api = {
