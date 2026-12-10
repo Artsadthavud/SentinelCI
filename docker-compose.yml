@@ -1,0 +1,88 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-scanner}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-scanner_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-gitlab_ci_scanner}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-scanner} -d ${POSTGRES_DB:-gitlab_ci_scanner}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - scanner_internal
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - scanner_internal
+
+  docker-proxy:
+    image: tecnativa/docker-socket-proxy:latest
+    restart: unless-stopped
+    privileged: true
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    environment:
+      CONTAINERS: 1
+      IMAGES: 1
+      NETWORKS: 1
+      VOLUMES: 1
+      POST: 1
+      EXEC: 0
+      SWARM: 0
+      SECRETS: 0
+      BUILD: 0
+    ports:
+      - "127.0.0.1:2375:2375"
+    networks:
+      - scanner_internal
+
+  egress-proxy:
+    image: ubuntu/squid:5.2-22.04_beta
+    restart: unless-stopped
+    volumes:
+      - ./infra/egress-proxy/squid.conf:/etc/squid/squid.conf:ro
+    networks:
+      - scanner_internal
+      - scanner_egress
+
+  # Optional local development DefectDojo instance.
+  # Production runs DefectDojo on a separate server; spin this up locally with:
+  #   docker compose --profile dev-dojo up -d
+  defectdojo:
+    image: defectdojo/defectdojo-django:latest
+    profiles:
+      - dev-dojo
+    restart: unless-stopped
+    environment:
+      DD_DATABASE_URL: ${DD_DATABASE_URL:-sqlite:////app/db.sqlite3}
+      DD_ADMIN_USER: ${DD_ADMIN_USER:-admin}
+      DD_ADMIN_PASSWORD: ${DD_ADMIN_PASSWORD:-admin1234!}
+    ports:
+      - "8080:8080"
+    networks:
+      - scanner_internal
+
+volumes:
+  postgres_data:
+
+networks:
+  scanner_internal:
+    internal: true
+  scanner_egress:
+    driver: bridge
