@@ -259,6 +259,52 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   return data as T;
 }
 
+export interface ScanArtifactRecord {
+  path: string;
+  name: string;
+  sizeBytes: number;
+  contentType: string;
+  previewable: boolean;
+}
+
+/**
+ * Fetches a scan artifact as a Blob using the Bearer token. Plain links and iframes
+ * cannot send the Authorization header, so callers wrap the result in an object URL.
+ */
+export async function fetchScanArtifactBlob(
+  scanId: string,
+  relativePath: string,
+  mode: 'download' | 'preview',
+): Promise<Blob> {
+  const token = getAuthToken();
+  const url = new URL(
+    `${API_BASE_URL}/api/scans/${encodeURIComponent(scanId)}/artifacts/file`,
+  );
+  url.searchParams.set('path', relativePath);
+  url.searchParams.set('mode', mode);
+
+  const headers = new Headers();
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+
+  const response = await fetch(url.toString(), { headers });
+  if (!response.ok) {
+    const text = await response.text().catch(() => '');
+    let message = `Request failed with status ${response.status}`;
+    try {
+      const parsed = JSON.parse(text) as { error?: string };
+      if (parsed.error) {
+        message = parsed.error;
+      }
+    } catch {
+      // Non-JSON error body: keep the generic message
+    }
+    throw new ApiError(message, response.status);
+  }
+  return response.blob();
+}
+
 export function createScanLogEventSource(scanId: string): EventSource {
   const token = getAuthToken();
   const url = new URL(`${API_BASE_URL}/api/scans/${encodeURIComponent(scanId)}/logs/stream`);
@@ -305,6 +351,11 @@ export const api = {
       log: string;
       truncated: boolean;
     }>(`/api/scans/${encodeURIComponent(id)}/jobs/${encodeURIComponent(jobName)}/logs`);
+  },
+  listScanArtifacts(id: string) {
+    return apiFetch<{ scanId: string; artifacts: ScanArtifactRecord[] }>(
+      `/api/scans/${encodeURIComponent(id)}/artifacts`,
+    );
   },
   createScan(payload: {
     projectId?: string | null;

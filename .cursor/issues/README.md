@@ -8,7 +8,7 @@
 ## คิวเปิด (Open)
 | ข้อ | หัวข้อ | ขนาด | สถานะ |
 |---|---|---|---|
-| [003](./003-scan-artifacts-download-and-html-preview.md) | ดาวน์โหลดไฟล์ Artifacts และแสดงผลพรีวิว `.html` ในหน้าผลสแกน | M | เปิด |
+| — | *(ว่าง)* | — | — |
 
 ## จอดไว้ (Parked)
 | ข้อ | หัวข้อ | เหตุผล |
@@ -18,6 +18,7 @@
 ## เสร็จแล้ว (Done)
 | ข้อ | หัวข้อ | หมายเหตุ |
 |---|---|---|
+| [003](./done/003-scan-artifacts-download-and-html-preview.md) | ดาวน์โหลดไฟล์ Artifacts และพรีวิว `.html` (sandbox) ในหน้าผลสแกน | แท็บ Artifacts ในหน้า `/scans/[id]`, API `GET /api/scans/:id/artifacts` และ `/artifacts/file` (ป้องกัน path traversal/symlink, ซ่อน logs และ manifest), ปรับ Starter template ให้มี `artifacts: paths`, อัปเดตคู่มือ |
 | [002](./done/002-project-grouping-by-git-url.md) | Projects จัดกลุ่มการสแกนตาม Git URL (แนวทาง A) | เพิ่มตาราง `projects` + `scans.project_id`, API `/api/projects`, Backfill อัตโนมัติ, หน้า `/projects` และ `/projects/[id]`, prefill ใน `/scans/new` |
 | [001](./done/001-credentials-vault-ux-and-lifecycle.md) | ปรับปรุง Credentials Vault UX, Validation, Rotate และ Lifecycle | เพิ่ม Dynamic Form Modal, Rotate, Test Connection, Usage Check, Metadata & Expiration |
 | — | MVP Foundation (Tasks 1–7 + Docker + `/guide`) | วางโครงสร้างและรันบน Docker เรียบร้อยแล้ว |

@@ -1,6 +1,6 @@
 # Issue 003: ดาวน์โหลดไฟล์ Artifacts และแสดงผลพรีวิว `.html` ในหน้าผลสแกน
 
-- **สถานะ:** เปิด (Open)
+- **สถานะ:** เสร็จแล้ว (Done) — branch `feature/issue-003-artifacts-preview`
 - **ขนาดงาน:** **M** (คาดว่าจะเสร็จภายใน 1–2 sessions + รอผู้ใช้ตรวจรับ UI และทดสอบเปิดไฟล์ `.html` จริง)
 - **สิ่งที่อาจทำให้งานยืด:**
   - การตั้งค่าความปลอดภัยสำหรับพรีวิว `.html` (ป้องกัน XSS / การเข้าถึง session token ของ SentinelCI ผ่าน `sandbox` / `CSP` โดยที่รายงาน HTML จาก scanner อย่าง Trivy/Semgrep/Bandit ยังเรนเดอร์อ่านได้)
@@ -45,10 +45,20 @@
 ---
 
 ## เกณฑ์การตรวจรับ (Acceptance Criteria)
-- [ ] `NEW_TEMPLATE_STARTER` ในหน้า `/templates` มี `artifacts: paths: [trivy-report.json]`
-- [ ] `GET /api/scans/:id/artifacts` แสดงรายการไฟล์ artifacts ที่ Worker เก็บไว้ได้ถูกต้อง โดยไม่ปนไฟล์ log หรือไฟล์ภายในระบบ
-- [ ] ผู้ใช้สามารถกดดาวน์โหลดไฟล์ artifact (`.json`, `.html`, ฯลฯ) จากหน้า `/scans/[id]` ได้จริง
-- [ ] ไฟล์ `.html` สามารถกดพรีวิวเรนเดอร์บนหน้าเว็บได้ปลอดภัย (อยู่ใน sandbox ไม่รั่ว token/session ของแอป) และยังเลือกกดดาวน์โหลดได้ด้วย
-- [ ] ป้องกัน Path Traversal และไฟล์ที่ไม่มีอยู่จริง (คืน `400`/`404` อย่างเหมาะสม)
-- [ ] `npm test` และ `npm run typecheck` ผ่าน 0 errors, rebuild Docker และ verify บน browser จริงทั้ง desktop และ ~375px
-- [ ] อัปเดต `apps/web/content/USER_GUIDE.md` เรียบร้อย
+- [x] `NEW_TEMPLATE_STARTER` ในหน้า `/templates` มี `artifacts: paths: [trivy-report.json]`
+- [x] `GET /api/scans/:id/artifacts` แสดงรายการไฟล์ artifacts ที่ Worker เก็บไว้ได้ถูกต้อง โดยไม่ปนไฟล์ log หรือไฟล์ภายในระบบ
+- [x] ผู้ใช้สามารถกดดาวน์โหลดไฟล์ artifact (`.json`, `.html`, ฯลฯ) จากหน้า `/scans/[id]` ได้จริง
+- [x] ไฟล์ `.html` สามารถกดพรีวิวเรนเดอร์บนหน้าเว็บได้ปลอดภัย (อยู่ใน sandbox ไม่รั่ว token/session ของแอป) และยังเลือกกดดาวน์โหลดได้ด้วย
+- [x] ป้องกัน Path Traversal และไฟล์ที่ไม่มีอยู่จริง (คืน `400`/`404` อย่างเหมาะสม)
+- [x] `npm test` และ `npm run typecheck` ผ่าน 0 errors, rebuild Docker และ verify บน browser จริงทั้ง desktop และ ~375px
+- [x] อัปเดต `apps/web/content/USER_GUIDE.md` เรียบร้อย
+
+---
+
+## ผลการตรวจ (Verification)
+- ทดสอบ unit: `apps/api` รวม 51 เทสต์ผ่าน รันทั้งบน Windows และใน container Linux (Windows สร้าง symlink ไม่ได้โดยไม่มีสิทธิ์ จึงต้องรันบน Linux เพื่อให้เทสต์ symlink ทำงานจริง)
+- `npm test` และ `npm run typecheck` ผ่าน 0 errors ทุก workspace
+- rebuild `api` และ `web` ด้วย `docker compose up -d --build api web` แล้ว
+- ตรวจ HTTP จริง: 401 เมื่อไม่มี token, list ซ่อน `logs/` และ `dojo-manifest.json`, download มี `attachment` + `nosniff`, preview มี `Content-Security-Policy: sandbox`, path traversal และไฟล์ที่ไม่มีคืน 400/404
+- ตรวจ browser จริงที่ desktop และ 375px: แท็บ Artifacts, ปุ่ม Preview เฉพาะ `.html`, modal พรีวิว (`iframe sandbox=""`, URL เป็น `blob:` ไม่มี token), ปิดด้วย Escape ได้
+- ข้อสังเกตที่ไม่ได้แก้ (มีมาก่อนงานนี้): sidebar และ `h1` URL ของหน้า `/scans/[id]` ทำให้หน้าล้นแนวนอนที่ 375px ตารางของงานนี้อยู่ใน `overflow-x-auto` จึงไม่ใช่ต้นเหตุ
