@@ -277,6 +277,11 @@ sonarqube-export:
 ### 8.4 การดูผลบนหน้า `/scans/[id]`
 - เมื่อ Job `sonarqube-scan` รันสำเร็จ Worker จะดึงลิงก์ Dashboard จาก Log ของ `sonar-scanner` และแปลง host ภายใน (`http://sonarqube:9000`) เป็น `SONARQUBE_PUBLIC_URL` อัตโนมัติ ทำให้ปุ่ม **Open SonarQube** ปรากฏขึ้นในหน้า `/scans/[id]`
 - หากมีไฟล์ `sonarqube-issues.json` ใน `artifacts.paths` ระบบจะอ่านและสรุปจำนวน Severity ขึ้นใน **Read-only Report Summary** ด้วย และสามารถเปิดดูหรือดาวน์โหลด `sonarqube-report.html` ได้จากส่วน Artifacts
+- **ส่งผล SonarQube เข้า DefectDojo อัตโนมัติ:** เมื่อเปิดการเชื่อมต่อ DefectDojo ไว้แล้ว ระบบจะส่ง Issues และ Security Hotspots จาก `sonarqube-issues.json` ไปยัง DefectDojo ด้วยรูปแบบ **Generic Findings Import** โดยจะปรากฏเป็น Test ชื่อ **SonarQube** ภายใต้ Engagement `CI/CD - <branch>` ของ Product เดิม
+  - ระบบจะสร้างไฟล์ `sonarqube-issues.dojo-generic.json` (ไฟล์ที่ส่งจริง) ไว้ในส่วน Artifacts ด้วย ดาวน์โหลดเพื่อตรวจสอบได้
+  - สแกนซ้ำจะไม่สร้าง Finding ซ้ำ เพราะใช้ Key ของ SonarQube เป็นตัวระบุ และการปิด Finding เก่าจะจำกัดเฉพาะ Test ของ SonarQube (Finding ของ Semgrep, Trivy, Gitleaks ไม่ถูกปิดจากการสแกน SonarQube)
+  - หาก Export ไม่มี Issue หรือ Hotspot ระบบจะไม่สร้าง Test ใหม่ใน DefectDojo
+  - หากส่งไม่สำเร็จ สามารถกด **Retry DefectDojo Sync** ได้โดยไม่ต้องสแกนใหม่
 
 ---
 

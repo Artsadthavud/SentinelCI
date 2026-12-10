@@ -429,6 +429,65 @@ function isSonarQubeIssuesReport(
   return hasSonarMetadata || fileHint;
 }
 
+/**
+ * Field subset accepted by DefectDojo's "Generic Findings Import" parser. DefectDojo rejects
+ * unknown keys, so only the fields listed here may be emitted.
+ */
+interface DojoGenericFinding {
+  title: string;
+  description: string;
+  severity: 'Critical' | 'High' | 'Medium' | 'Low' | 'Info';
+  file_path?: string;
+  line?: number;
+  unique_id_from_tool?: string;
+  vuln_id_from_tool?: string;
+  static_finding: boolean;
+  dynamic_finding: boolean;
+  active: boolean;
+  verified: boolean;
+  tags: string[];
+}
+
+const DOJO_SEVERITY_LABEL: Record<Severity, DojoGenericFinding['severity']> = {
+  critical: 'Critical',
+  high: 'High',
+  medium: 'Medium',
+  low: 'Low',
+  info: 'Info',
+};
+
+function buildSonarQubeDojoFinding(input: {
+  key: unknown;
+  title: string;
+  description: string;
+  severity: Severity;
+  filePath?: string;
+  line?: number;
+  ruleId: string;
+}): DojoGenericFinding {
+  const finding: DojoGenericFinding = {
+    title: input.title,
+    description: input.description,
+    severity: DOJO_SEVERITY_LABEL[input.severity],
+    vuln_id_from_tool: input.ruleId,
+    static_finding: true,
+    dynamic_finding: false,
+    active: true,
+    verified: false,
+    tags: ['sonarqube'],
+  };
+  if (typeof input.key === 'string' && input.key.trim().length > 0) {
+    finding.unique_id_from_tool = input.key.trim();
+  }
+  if (input.filePath) {
+    finding.file_path = input.filePath;
+  }
+  if (input.line !== undefined) {
+    finding.line = input.line;
+  }
+  return finding;
+}
+
 function parseSonarQubeIssuesReport(
   parsed: SonarQubeIssuesReport,
 ): ParsedReportSummary {
@@ -440,6 +499,7 @@ function parseSonarQubeIssuesReport(
     : [];
 
   const findings: NormalizedFinding[] = [];
+  const dojoFindings: DojoGenericFinding[] = [];
 
   for (const item of issues) {
     if (!isRecord(item) || typeof item.rule !== 'string') {
@@ -449,26 +509,42 @@ function parseSonarQubeIssuesReport(
       typeof item.message === 'string' && item.message.trim().length > 0
         ? item.message.trim()
         : undefined;
+    const severity = mapSonarQubeSeverity(item.severity);
+    const line =
+      typeof item.line === 'number' && Number.isFinite(item.line) ? item.line : undefined;
+    const filePath = stripSonarComponentPrefix(item.component);
 
     const finding: NormalizedFinding = {
       tool: 'SonarQube',
-      severity: mapSonarQubeSeverity(item.severity),
+      severity,
       title: message ?? item.rule,
       ruleId: item.rule,
     };
-
-    const filePath = stripSonarComponentPrefix(item.component);
     if (filePath) {
       finding.filePath = filePath;
     }
-    if (typeof item.line === 'number' && Number.isFinite(item.line)) {
-      finding.line = item.line;
+    if (line !== undefined) {
+      finding.line = line;
     }
     if (message) {
       finding.description = message;
     }
-
     findings.push(finding);
+
+    if (item.rule.trim().length > 0) {
+      const type = typeof item.type === 'string' && item.type.trim() ? ` (${item.type.trim()})` : '';
+      dojoFindings.push(
+        buildSonarQubeDojoFinding({
+          key: item.key,
+          title: message ?? item.rule.trim(),
+          description: `${message ?? item.rule.trim()}\nSonarQube rule: ${item.rule.trim()}${type}`,
+          severity,
+          filePath,
+          line,
+          ruleId: item.rule.trim(),
+        }),
+      );
+    }
   }
 
   for (const hs of hotspots) {
@@ -483,33 +559,50 @@ function parseSonarQubeIssuesReport(
       typeof hs.securityCategory === 'string' && hs.securityCategory.trim().length > 0
         ? hs.securityCategory.trim()
         : 'security-hotspot';
+    const severity = mapSonarQubeSeverity(hs.vulnerabilityProbability);
+    const line = typeof hs.line === 'number' && Number.isFinite(hs.line) ? hs.line : undefined;
+    const filePath = stripSonarComponentPrefix(hs.component);
 
     const finding: NormalizedFinding = {
       tool: 'SonarQube',
-      severity: mapSonarQubeSeverity(hs.vulnerabilityProbability),
+      severity,
       title: message ?? `Security Hotspot (${ruleId})`,
       ruleId,
     };
-
-    const filePath = stripSonarComponentPrefix(hs.component);
     if (filePath) {
       finding.filePath = filePath;
     }
-    if (typeof hs.line === 'number' && Number.isFinite(hs.line)) {
-      finding.line = hs.line;
+    if (line !== undefined) {
+      finding.line = line;
     }
     if (message) {
       finding.description = message;
     }
-
     findings.push(finding);
+
+    const title = message ?? `Security Hotspot (${ruleId})`;
+    dojoFindings.push(
+      buildSonarQubeDojoFinding({
+        key: hs.key,
+        title,
+        description: `${title}\nSonarQube security category: ${ruleId} (SECURITY_HOTSPOT)`,
+        severity,
+        filePath,
+        line,
+        ruleId,
+      }),
+    );
   }
 
+  const hasDojoFindings = dojoFindings.length > 0;
   return {
-    defectDojoScanType: '',
+    defectDojoScanType: hasDojoFindings ? 'Generic Findings Import' : '',
     tool: 'SonarQube',
     counts: computeSeverityCounts(findings),
     findings,
+    dojoGenericJson: hasDojoFindings
+      ? JSON.stringify({ findings: dojoFindings }, null, 2)
+      : undefined,
   };
 }
 

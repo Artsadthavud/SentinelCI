@@ -5,10 +5,12 @@ import {
   readdir,
   readFile,
   realpath,
+  writeFile,
 } from 'node:fs/promises';
 import {
   basename,
   dirname,
+  extname,
   isAbsolute,
   join,
   relative,
@@ -266,7 +268,24 @@ export async function extractSafeArtifacts(
       const parsed = parseReportAuto(rawContent, basename(targetPath));
       if (parsed) {
         findings.push(...parsed.findings);
-        if (parsed.defectDojoScanType) {
+        if (parsed.dojoGenericJson) {
+          // Source format has no fitting DefectDojo parser: upload a generated Generic Findings
+          // file (kept next to the original artifact) instead of the raw report.
+          const genericTarget = resolve(
+            dirname(targetPath),
+            `${basename(targetPath, extname(targetPath))}.dojo-generic.json`,
+          );
+          if (isWithinRoot(destRealPath, genericTarget)) {
+            await writeFile(genericTarget, parsed.dojoGenericJson, 'utf8');
+            files.push(genericTarget);
+            dojoItems.push({
+              filePath: genericTarget,
+              relativePath: relative(destRealPath, genericTarget).split(sep).join('/'),
+              scanType: parsed.defectDojoScanType,
+              tool: parsed.tool,
+            });
+          }
+        } else if (parsed.defectDojoScanType) {
           dojoItems.push({
             filePath: targetPath,
             relativePath: relPath.split(sep).join('/'),
