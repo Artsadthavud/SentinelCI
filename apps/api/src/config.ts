@@ -26,7 +26,9 @@ export function loadConfig(): AppConfig {
     redisUrl: process.env.REDIS_URL ?? 'redis://localhost:6379',
     jwtSecret: process.env.JWT_SECRET ?? 'dev-jwt-secret-change-in-production',
     masterEncryptionKey:
-      process.env.MASTER_ENCRYPTION_KEY ?? DEFAULT_DEV_ENCRYPTION_KEY,
+      process.env.VAULT_MASTER_KEY ??
+      process.env.MASTER_ENCRYPTION_KEY ??
+      DEFAULT_DEV_ENCRYPTION_KEY,
     corsOrigin: process.env.CORS_ORIGIN ?? '*',
   };
 }
