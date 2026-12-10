@@ -13,6 +13,7 @@ import { authenticate } from './auth.js';
 import {
   extractEngagementId,
   fetchDefectDojoEngagementData,
+  renderEngagementReportCsv,
   renderEngagementReportHtml,
   renderEngagementReportPdf,
 } from '../services/engagement-report.js';
@@ -22,7 +23,7 @@ const idParamSchema = z.object({
 });
 
 const querySchema = z.object({
-  format: z.enum(['html', 'pdf']).default('html'),
+  format: z.enum(['html', 'pdf', 'csv']).default('html'),
   activeOnly: z
     .enum(['true', 'false'])
     .optional()
@@ -51,7 +52,7 @@ export async function registerEngagementReportRoutes(
       const query = querySchema.safeParse(request.query);
       if (!query.success) {
         return reply.code(400).send({
-          error: 'Invalid query parameters. Supported formats: html, pdf',
+          error: 'Invalid query parameters. Supported formats: html, pdf, csv',
         });
       }
 
@@ -159,6 +160,15 @@ export async function registerEngagementReportRoutes(
             .header('Content-Disposition', `attachment; filename="${filename}"`)
             .header('Cache-Control', 'no-store')
             .send(pdfBuffer);
+        }
+
+        if (query.data.format === 'csv') {
+          const csv = renderEngagementReportCsv(reportData);
+          return reply
+            .header('Content-Type', 'text/csv; charset=utf-8')
+            .header('Content-Disposition', `attachment; filename="${filename}"`)
+            .header('Cache-Control', 'no-store')
+            .send(csv);
         }
 
         const html = renderEngagementReportHtml(reportData);

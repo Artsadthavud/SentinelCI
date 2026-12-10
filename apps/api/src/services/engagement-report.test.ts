@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   extractEngagementId,
+  renderEngagementReportCsv,
   renderEngagementReportHtml,
   renderEngagementReportPdf,
   type EngagementReportData,
@@ -112,5 +113,79 @@ describe('renderEngagementReportPdf', () => {
       makeSampleReportData({ findings: [] }),
     );
     expect(buffer.subarray(0, 5).toString('ascii')).toBe('%PDF-');
+  });
+});
+
+describe('renderEngagementReportCsv', () => {
+  it('starts with UTF-8 BOM and uses CRLF line endings with the expected header', () => {
+    const csv = renderEngagementReportCsv(makeSampleReportData());
+    expect(csv.charCodeAt(0)).toBe(0xfeff);
+    const lines = csv.slice(1).split('\r\n');
+    expect(lines[0]).toBe(
+      'Severity,Title,Status,Active,Verified,Mitigated,False Positive,File,Line,CWE,Tool,Description,Mitigation,Finding ID,Test ID',
+    );
+    // header + 2 findings; the trailing CRLF leaves one empty last item
+    expect(lines.filter(Boolean)).toHaveLength(3);
+    expect(lines[lines.length - 1]).toBe('');
+  });
+
+  it('quotes fields containing commas, quotes, and newlines (RFC 4180)', () => {
+    const csv = renderEngagementReportCsv(
+      makeSampleReportData({
+        findings: [
+          {
+            ...makeSampleReportData().findings[0],
+            title: 'Path, "quoted"',
+            description: 'line1\nline2',
+          },
+        ],
+      }),
+    );
+    expect(csv).toContain('"Path, ""quoted"""');
+    expect(csv).toContain('"line1\nline2"');
+  });
+
+  it('neutralizes spreadsheet formula injection in cells starting with = + - @', () => {
+    const csv = renderEngagementReportCsv(
+      makeSampleReportData({
+        findings: [
+          {
+            ...makeSampleReportData().findings[0],
+            title: '=HYPERLINK("http://evil.example","click")',
+            description: '@SUM(A1:A9)',
+            mitigation: '+cmd|',
+          },
+        ],
+      }),
+    );
+    expect(csv).toContain(`"'=HYPERLINK(""http://evil.example"",""click"")"`);
+    expect(csv).toContain(`'@SUM(A1:A9)`);
+    expect(csv).toContain(`'+cmd|`);
+    expect(csv).not.toMatch(/(^|,)=HYPERLINK/m);
+  });
+
+  it('keeps Thai text intact and renders booleans and empty optional fields', () => {
+    const csv = renderEngagementReportCsv(
+      makeSampleReportData({
+        findings: [
+          {
+            ...makeSampleReportData().findings[1],
+            title: '???????????????????',
+            filePath: null,
+            line: null,
+            cwe: null,
+          },
+        ],
+      }),
+    );
+    expect(csv).toContain('???????????????????');
+    expect(csv).toContain('High,???????????????????,Active,true,false,false,false,,,,Trivy Scan');
+  });
+
+  it('returns only the header row when there are no findings', () => {
+    const csv = renderEngagementReportCsv(makeSampleReportData({ findings: [] }));
+    const lines = csv.slice(1).split('\r\n').filter(Boolean);
+    expect(lines).toHaveLength(1);
+    expect(lines[0].startsWith('Severity,Title')).toBe(true);
   });
 });
