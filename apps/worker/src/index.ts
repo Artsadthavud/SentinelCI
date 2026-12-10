@@ -114,7 +114,7 @@ function extractTokenFromPayload(plaintext: string): string | undefined {
   }
   if (typeof parsed === 'object' && parsed !== null) {
     const record = parsed as Record<string, unknown>;
-    for (const key of ['token', 'apiToken', 'api_token', 'password', 'secret']) {
+    for (const key of ['token', 'pat', 'apiToken', 'api_token', 'DEFECTDOJO_API_TOKEN', 'password', 'secret']) {
       if (typeof record[key] === 'string' && record[key].length > 0) {
         return record[key];
       }

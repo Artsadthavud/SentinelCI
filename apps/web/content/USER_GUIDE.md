@@ -15,14 +15,16 @@
 
 ## 2. การเก็บ Token สำหรับ Private Repo และ Scanner (`/settings` → Credentials Vault)
 
-หากต้องการสแกน **Private Repository** หรือใช้ Token ของเครื่องมือสแกน (เช่น `SONAR_TOKEN`):
-1. ไปที่เมนู **Settings** → ส่วน **Credentials Vault**
-2. ตั้งชื่อ Credential (เช่น `gitlab-company-pat` หรือ `sonarqube-token`)
-3. เลือกประเภท:
-   - **Git PAT (`git_pat`):** Personal Access Token สำหรับ Clone Private Repo ผ่าน HTTPS
-   - **Git SSH (`git_ssh`):** SSH Private Key สำหรับ Clone ผ่าน SSH
-   - **Scanner Secret (`scanner_secret`):** Token สำหรับเครื่องมือสแกนใน Pipeline
-4. วางค่า Token แล้วกดบันทึก — ระบบจะเข้ารหัสเก็บไว้อย่างปลอดภัยและไม่แสดงค่าจริงกลับมาอีก
+หากต้องการสแกน **Private Repository** หรือใช้ Token ของเครื่องมือสแกน (เช่น `SONAR_TOKEN`, DefectDojo API Token):
+1. ไปที่เมนู **Settings** → ส่วน **Credentials Vault** แล้วกดปุ่ม **+ Add Credential**
+2. เลือกประเภท Credential โดยฟอร์มจะปรับช่องกรอกให้ตรงกับแต่ละประเภทโดยอัตโนมัติ:
+   - **Git PAT (`git_pat`):** ระบุ `Username` (ไม่บังคับ ค่าเริ่มต้น `oauth2`) และ `Personal Access Token` (มีปุ่มแสดง/ซ่อน)
+   - **Git SSH (`git_ssh`):** วาง SSH Private Key แบบหลายบรรทัด หรือกด **อัปโหลดไฟล์ Key** (`.pem`, `id_ed25519` ฯลฯ) พร้อมระบุ `Passphrase` หากมี ระบบจะตรวจรูปแบบ PEM ให้อัตโนมัติ
+   - **Scanner Secret (`scanner_secret`):** เลือกกรอกแบบ **Preset** (DefectDojo API Token, SonarQube Token) หรือ **ตาราง Key–Value** เพื่อฉีดเป็น Environment Variables เข้า Job Container
+3. สามารถเพิ่ม **หมายเหตุ (Description)** และ **วันหมดอายุ (Expires At)** เพื่อให้ระบบแสดงแถบเตือนเมื่อใกล้หมดอายุหรือหมดอายุแล้ว
+4. กด **ทดสอบ (Test)** พร้อมระบุ Repository URL หรือ API URL (ไม่บังคับ) เพื่อตรวจสอบรูปแบบหรือการเชื่อมต่อก่อนบันทึก
+5. **การแก้ไข / หมุนเวียน (Rotate) Secret:** กดปุ่ม **แก้ไข / Rotate** บนการ์ดเพื่อแก้ชื่อ/หมายเหตุ/วันหมดอายุ หรือติ๊ก **หมุนเวียนค่า Secret ใหม่** โดยไม่ทำให้การผูกใช้งานใน Template Source และ DefectDojo หลุด
+6. **การลบ:** ระบบจะแสดงจำนวนและรายชื่อจุดที่กำลังใช้งาน Credential นั้นอยู่ และให้ยืนยันก่อนลบเสมอ
 
 ---
 

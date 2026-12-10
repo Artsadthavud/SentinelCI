@@ -13,12 +13,25 @@ export interface AuthUser {
   createdAt: string;
 }
 
+export interface CredentialUsageItem {
+  kind: 'template_source' | 'defectdojo';
+  id: string;
+  label: string;
+}
+
 export interface CredentialRecord {
   id: string;
   name: string;
   type: CredentialType;
+  description?: string | null;
+  expiresAt?: string | null;
   createdBy: string | null;
   createdAt: string;
+  updatedAt?: string;
+  usage?: {
+    count: number;
+    items: CredentialUsageItem[];
+  };
 }
 
 export interface TemplateSourceRecord {
@@ -346,9 +359,39 @@ export const api = {
   createCredential(payload: {
     name: string;
     type: CredentialType;
+    description?: string | null;
+    expiresAt?: string | null;
     payload: string | Record<string, unknown>;
   }) {
     return apiFetch<{ credential: CredentialRecord }>('/api/credentials', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  updateCredential(
+    id: string,
+    payload: {
+      name?: string;
+      description?: string | null;
+      expiresAt?: string | null;
+      payload?: string | Record<string, unknown>;
+    },
+  ) {
+    return apiFetch<{ credential: CredentialRecord }>(
+      `/api/credentials/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+  testCredential(payload: {
+    credentialId?: string;
+    type?: CredentialType;
+    payload?: string | Record<string, unknown>;
+    testUrl?: string;
+  }) {
+    return apiFetch<{ ok: boolean; message: string }>('/api/credentials/test', {
       method: 'POST',
       body: JSON.stringify(payload),
     });

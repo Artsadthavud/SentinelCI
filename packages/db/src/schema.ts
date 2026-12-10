@@ -38,9 +38,12 @@ export const credentials = pgTable('credentials', {
   id: uuid('id').defaultRandom().primaryKey(),
   name: text('name').notNull(),
   type: text('type').$type<CredentialType>().notNull(),
+  description: text('description'),
   encryptedPayload: text('encrypted_payload').notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }),
   createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
 export const templateSources = pgTable('template_sources', {
