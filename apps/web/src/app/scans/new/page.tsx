@@ -1,0 +1,389 @@
+'use client';
+
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  api,
+  ApiError,
+  type CredentialRecord,
+  type TemplateRecord,
+  type TemplateValidationResponse,
+} from '@/lib/api';
+import { YamlEditor } from '@/components/YamlEditor';
+
+const DEFAULT_OVERRIDE_YAML = `stages:
+  - test
+
+semgrep-sast:
+  stage: test
+  image: returntocorp/semgrep:latest
+  script:
+    - semgrep --config=auto --json -o semgrep.json .
+`;
+
+export default function NewScanPage() {
+  const router = useRouter();
+
+  const [repoUrl, setRepoUrl] = useState('');
+  const [branch, setBranch] = useState('main');
+  const [credentialId, setCredentialId] = useState('');
+  const [selectedTemplateId, setSelectedTemplateId] = useState('');
+  const [useYamlOverride, setUseYamlOverride] = useState(false);
+  const [yamlOverride, setYamlOverride] = useState(DEFAULT_OVERRIDE_YAML);
+
+  const [credentials, setCredentials] = useState<CredentialRecord[]>([]);
+  const [templates, setTemplates] = useState<TemplateRecord[]>([]);
+  const [loadingMeta, setLoadingMeta] = useState(true);
+  const [unauthorized, setUnauthorized] = useState(false);
+
+  const [validation, setValidation] = useState<TemplateValidationResponse | null>(null);
+  const [validating, setValidating] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    async function loadData() {
+      setLoadingMeta(true);
+      try {
+        const [credRes, tmplRes] = await Promise.all([
+          api.listCredentials(),
+          api.listTemplates(),
+        ]);
+        if (!active) return;
+        setCredentials(credRes.credentials);
+        setTemplates(tmplRes.templates);
+      } catch (err) {
+        if (!active) return;
+        if (err instanceof ApiError && err.status === 401) {
+          setUnauthorized(true);
+        } else {
+          setError(err instanceof Error ? err.message : 'Failed to load templates or credentials');
+        }
+      } finally {
+        if (active) setLoadingMeta(false);
+      }
+    }
+    void loadData();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const templatesByFolder = useMemo(() => {
+    const groups = new Map<string, TemplateRecord[]>();
+    for (const tmpl of templates) {
+      const folder = tmpl.folderPath || '/';
+      const existing = groups.get(folder) ?? [];
+      existing.push(tmpl);
+      groups.set(folder, existing);
+    }
+    return Array.from(groups.entries()).sort(([a], [b]) => a.localeCompare(b));
+  }, [templates]);
+
+  const selectedTemplate = useMemo(
+    () => templates.find((t) => t.id === selectedTemplateId) ?? null,
+    [templates, selectedTemplateId],
+  );
+
+  const activeYamlForPreview = useYamlOverride
+    ? yamlOverride
+    : (selectedTemplate?.yamlContent ?? '');
+
+  async function handleValidatePreview() {
+    if (!activeYamlForPreview.trim()) {
+      setValidation({
+        valid: false,
+        error: 'Select a template or enable YAML override before validating.',
+      });
+      return;
+    }
+    setValidating(true);
+    setError(null);
+    try {
+      const result = await api.validateTemplate(activeYamlForPreview);
+      setValidation(result);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Validation failed');
+    } finally {
+      setValidating(false);
+    }
+  }
+
+  async function handleStartScan(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+
+    if (!repoUrl.trim()) {
+      setError('Repository Git URL is required.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      let templateIdToUse: string | null = selectedTemplateId || null;
+
+      if (useYamlOverride && yamlOverride.trim()) {
+        const createdTemplate = await api.createTemplate({
+          folderPath: '/overrides',
+          name: `override-${Date.now()}.yml`,
+          yamlContent: yamlOverride,
+        });
+        templateIdToUse = createdTemplate.template.id;
+      }
+
+      const res = await api.createScan({
+        repoUrl: repoUrl.trim(),
+        branch: branch.trim() || 'main',
+        templateId: templateIdToUse,
+        credentialId: credentialId || null,
+      });
+
+      router.push(`/scans/${res.scan.id}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to start scan');
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <div className="mx-auto max-w-5xl space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-white">Launch New Security Scan</h1>
+          <p className="mt-1 text-sm text-slate-400">
+            Configure target repository, select a GitLab CI security template or provide a custom
+            YAML override, and validate against security policies.
+          </p>
+        </div>
+        <Link
+          href="/"
+          className="rounded-md border border-slate-700 bg-surface-800 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-surface-700"
+        >
+          Back to Dashboard
+        </Link>
+      </div>
+
+      {unauthorized && (
+        <div className="rounded-lg border border-amber-500/40 bg-amber-950/30 p-4 text-sm text-amber-200">
+          Please{' '}
+          <Link href="/settings" className="font-semibold underline">
+            sign in via Settings
+          </Link>{' '}
+          before launching a scan.
+        </div>
+      )}
+
+      {error && (
+        <div className="rounded-lg border border-rose-500/40 bg-rose-950/30 p-4 text-sm text-rose-200">
+          {error}
+        </div>
+      )}
+
+      <form onSubmit={handleStartScan} className="space-y-6">
+        <div className="rounded-lg border border-slate-800 bg-surface-900 p-6 space-y-5">
+          <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-300">
+            Target Repository
+          </h2>
+
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            <div className="md:col-span-2">
+              <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                Git Repository URL <span className="text-rose-400">*</span>
+              </label>
+              <input
+                type="url"
+                required
+                placeholder="https://gitlab.example.com/group/project.git"
+                value={repoUrl}
+                onChange={(e) => setRepoUrl(e.target.value)}
+                className="w-full rounded-md border border-slate-700 bg-surface-950 px-3 py-2 font-mono text-sm text-white placeholder-slate-500 focus:border-cyan-500 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-slate-300">Branch</label>
+              <input
+                type="text"
+                required
+                placeholder="main"
+                value={branch}
+                onChange={(e) => setBranch(e.target.value)}
+                className="w-full rounded-md border border-slate-700 bg-surface-950 px-3 py-2 font-mono text-sm text-white placeholder-slate-500 focus:border-cyan-500 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                Git / Scanner Credential (Optional)
+              </label>
+              <select
+                value={credentialId}
+                onChange={(e) => setCredentialId(e.target.value)}
+                disabled={loadingMeta}
+                className="w-full rounded-md border border-slate-700 bg-surface-950 px-3 py-2 text-sm text-white focus:border-cyan-500 focus:outline-none"
+              >
+                <option value="">Public repository (no credential)</option>
+                {credentials.map((cred) => (
+                  <option key={cred.id} value={cred.id}>
+                    {cred.name} ({cred.type})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                Security Template (Grouped by Folder)
+              </label>
+              <select
+                value={selectedTemplateId}
+                onChange={(e) => {
+                  const nextId = e.target.value;
+                  setSelectedTemplateId(nextId);
+                  setValidation(null);
+                  const found = templates.find((t) => t.id === nextId);
+                  if (found && useYamlOverride) {
+                    setYamlOverride(found.yamlContent);
+                  }
+                }}
+                disabled={loadingMeta}
+                className="w-full rounded-md border border-slate-700 bg-surface-950 px-3 py-2 text-sm text-white focus:border-cyan-500 focus:outline-none"
+              >
+                <option value="">Use repository .gitlab-ci.yml (or YAML override)</option>
+                {templatesByFolder.map(([folder, items]) => (
+                  <optgroup key={folder} label={folder}>
+                    {items.map((tmpl) => (
+                      <option key={tmpl.id} value={tmpl.id}>
+                        {tmpl.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            </div>
+          </div>
+        </div>
+
+        {/* Optional YAML Override */}
+        <div className="rounded-lg border border-slate-800 bg-surface-900 p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-300">
+                Pipeline YAML &amp; Override
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-400">
+                Inspect the selected template or toggle override mode to customize stages and
+                scanner jobs for this scan.
+              </p>
+            </div>
+            <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-200">
+              <input
+                type="checkbox"
+                checked={useYamlOverride}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setUseYamlOverride(checked);
+                  setValidation(null);
+                  if (checked && selectedTemplate) {
+                    setYamlOverride(selectedTemplate.yamlContent);
+                  }
+                }}
+                className="h-4 w-4 rounded border-slate-600 bg-surface-950 text-cyan-500 focus:ring-cyan-500"
+              />
+              Enable YAML Override
+            </label>
+          </div>
+
+          {useYamlOverride ? (
+            <YamlEditor
+              value={yamlOverride}
+              onChange={(val) => {
+                setYamlOverride(val);
+                setValidation(null);
+              }}
+              validation={validation}
+              isValidating={validating}
+              height="360px"
+            />
+          ) : selectedTemplate ? (
+            <YamlEditor
+              value={selectedTemplate.yamlContent}
+              readOnly
+              validation={validation}
+              isValidating={validating}
+              height="300px"
+            />
+          ) : (
+            <div className="rounded-md border border-dashed border-slate-700 bg-surface-950/60 p-6 text-center text-xs text-slate-400">
+              No template selected. The scanner will use the repository&apos;s{' '}
+              <code className="text-slate-200">.gitlab-ci.yml</code>, or enable{' '}
+              <strong className="text-slate-200">YAML Override</strong> above.
+            </div>
+          )}
+
+          {/* Parsed Pipeline Preview */}
+          {validation?.pipeline && (
+            <div className="rounded-md border border-slate-700 bg-surface-950 p-4 text-xs">
+              <div className="font-semibold text-slate-200">Pipeline Execution Preview</div>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {validation.pipeline.stages.map((stage) => (
+                  <span
+                    key={stage}
+                    className="rounded bg-cyan-500/15 px-2 py-0.5 font-mono text-cyan-300 ring-1 ring-cyan-500/30"
+                  >
+                    stage: {stage}
+                  </span>
+                ))}
+              </div>
+              {validation.pipeline.jobs.length > 0 && (
+                <div className="mt-3 overflow-x-auto">
+                  <table className="min-w-full divide-y divide-slate-800 text-left">
+                    <thead className="text-[11px] uppercase text-slate-400">
+                      <tr>
+                        <th className="py-1.5 pr-4">Job</th>
+                        <th className="py-1.5 pr-4">Stage</th>
+                        <th className="py-1.5">Image</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/70 font-mono text-slate-300">
+                      {validation.pipeline.jobs.map((job) => (
+                        <tr key={job.name}>
+                          <td className="py-1.5 pr-4 text-white">{job.name}</td>
+                          <td className="py-1.5 pr-4">{job.stage}</td>
+                          <td className="py-1.5 text-slate-400">{job.image ?? '(default)'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-end gap-3">
+          <button
+            type="button"
+            onClick={() => void handleValidatePreview()}
+            disabled={validating || !activeYamlForPreview.trim()}
+            className="rounded-md border border-slate-600 bg-surface-800 px-4 py-2 text-sm font-medium text-slate-100 hover:bg-surface-700 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {validating ? 'Validating...' : 'Validate & Preview'}
+          </button>
+
+          <button
+            type="submit"
+            disabled={submitting || unauthorized}
+            className="rounded-md bg-cyan-600 px-5 py-2 text-sm font-semibold text-white hover:bg-cyan-500 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {submitting ? 'Starting Scan...' : 'Start Scan'}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}

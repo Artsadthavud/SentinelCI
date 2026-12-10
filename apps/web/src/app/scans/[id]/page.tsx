@@ -1,0 +1,634 @@
+'use client';
+
+import Link from 'next/link';
+import { useParams } from 'next/navigation';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  api,
+  ApiError,
+  createScanLogEventSource,
+  type ScanFindingRecord,
+  type ScanJobRecord,
+  type ScanRecord,
+} from '@/lib/api';
+
+type ActiveTab = 'logs' | 'report';
+
+function statusBadgeClass(status: string): string {
+  switch (status.toLowerCase()) {
+    case 'completed':
+    case 'success':
+      return 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/40';
+    case 'running':
+      return 'bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/40';
+    case 'queued':
+    case 'pending':
+      return 'bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/40';
+    case 'failed':
+    case 'error':
+      return 'bg-rose-500/15 text-rose-300 ring-1 ring-rose-500/40';
+    case 'cancelled':
+      return 'bg-slate-500/20 text-slate-300 ring-1 ring-slate-500/40';
+    default:
+      return 'bg-slate-700/60 text-slate-300 ring-1 ring-slate-600';
+  }
+}
+
+function severityBadgeClass(severity: string): string {
+  switch (severity.toLowerCase()) {
+    case 'critical':
+      return 'bg-rose-500/20 text-rose-300 ring-1 ring-rose-500/40';
+    case 'high':
+      return 'bg-orange-500/20 text-orange-300 ring-1 ring-orange-500/40';
+    case 'medium':
+      return 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/40';
+    case 'low':
+      return 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/40';
+    default:
+      return 'bg-slate-600/30 text-slate-300 ring-1 ring-slate-500/40';
+  }
+}
+
+export default function ScanDetailPage() {
+  const params = useParams<{ id: string }>();
+  const scanId = params?.id ?? '';
+
+  const [scan, setScan] = useState<ScanRecord | null>(null);
+  const [jobs, setJobs] = useState<ScanJobRecord[]>([]);
+  const [findings, setFindings] = useState<ScanFindingRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [actionMessage, setActionMessage] = useState<string | null>(null);
+
+  const [activeTab, setActiveTab] = useState<ActiveTab>('logs');
+  const [logLines, setLogLines] = useState<string[]>([]);
+  const [sseStatus, setSseStatus] = useState<'connecting' | 'connected' | 'disconnected'>(
+    'disconnected',
+  );
+  const [autoScroll, setAutoScroll] = useState(true);
+  const logContainerRef = useRef<HTMLPreElement | null>(null);
+
+  // Report filters
+  const [severityFilter, setSeverityFilter] = useState<string>('all');
+  const [toolFilter, setToolFilter] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+
+  const [cancelling, setCancelling] = useState(false);
+  const [retryingDojo, setRetryingDojo] = useState(false);
+
+  const fetchScan = useCallback(async () => {
+    if (!scanId) return;
+    try {
+      const res = await api.getScan(scanId);
+      setScan(res.scan);
+      setJobs(res.jobs);
+      setFindings(res.findings);
+      setError(null);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        setError('Unauthorized. Please sign in via Settings.');
+      } else {
+        setError(err instanceof Error ? err.message : 'Failed to load scan details');
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [scanId]);
+
+  useEffect(() => {
+    void fetchScan();
+  }, [fetchScan]);
+
+  // Poll while scan is active so jobs & report summary stay fresh
+  useEffect(() => {
+    if (!scan || (scan.status !== 'queued' && scan.status !== 'running')) {
+      return;
+    }
+    const timer = setInterval(() => {
+      void fetchScan();
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [scan, fetchScan]);
+
+  // Real-time SSE log subscription
+  useEffect(() => {
+    if (!scanId) return;
+
+    setSseStatus('connecting');
+    const source = createScanLogEventSource(scanId);
+
+    const handleConnected = (event: Event) => {
+      setSseStatus('connected');
+      const msgEvent = event as MessageEvent<string>;
+      if (msgEvent.data) {
+        setLogLines((prev) => [...prev, `[stream connected] ${msgEvent.data}`]);
+      }
+    };
+
+    const handleMessage = (event: MessageEvent<string>) => {
+      setSseStatus('connected');
+      const raw = event.data ?? '';
+      try {
+        const parsed = JSON.parse(raw) as {
+          line?: string;
+          message?: string;
+          jobName?: string;
+          timestamp?: string;
+        };
+        const prefix = parsed.jobName ? `[${parsed.jobName}] ` : '';
+        const text = parsed.line ?? parsed.message ?? raw;
+        setLogLines((prev) => [...prev, `${prefix}${text}`]);
+      } catch {
+        setLogLines((prev) => [...prev, raw]);
+      }
+    };
+
+    const handleError = () => {
+      setSseStatus('disconnected');
+    };
+
+    source.addEventListener('connected', handleConnected);
+    source.onmessage = handleMessage;
+    source.onerror = handleError;
+
+    return () => {
+      source.removeEventListener('connected', handleConnected);
+      source.close();
+      setSseStatus('disconnected');
+    };
+  }, [scanId]);
+
+  // Auto-scroll plain-text log viewer
+  useEffect(() => {
+    if (autoScroll && logContainerRef.current) {
+      logContainerRef.current.scrollTop = logContainerRef.current.scrollHeight;
+    }
+  }, [logLines, autoScroll]);
+
+  const severityCounts = useMemo(() => {
+    const summary = scan?.summaryCountsJson;
+    if (summary && (summary.total ?? 0) > 0) {
+      return {
+        critical: summary.critical ?? 0,
+        high: summary.high ?? 0,
+        medium: summary.medium ?? 0,
+        low: summary.low ?? 0,
+        info: summary.info ?? 0,
+      };
+    }
+    const counts = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
+    for (const f of findings) {
+      const sev = f.severity.toLowerCase();
+      if (sev === 'critical') counts.critical += 1;
+      else if (sev === 'high') counts.high += 1;
+      else if (sev === 'medium') counts.medium += 1;
+      else if (sev === 'low') counts.low += 1;
+      else counts.info += 1;
+    }
+    return counts;
+  }, [scan, findings]);
+
+  const distinctTools = useMemo(() => {
+    return Array.from(new Set(findings.map((f) => f.tool))).sort();
+  }, [findings]);
+
+  const filteredFindings = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return findings.filter((f) => {
+      if (severityFilter !== 'all' && f.severity.toLowerCase() !== severityFilter) {
+        return false;
+      }
+      if (toolFilter !== 'all' && f.tool !== toolFilter) {
+        return false;
+      }
+      if (q) {
+        const haystack = [f.title, f.filePath ?? '', f.ruleId ?? '', f.description ?? '', f.tool]
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(q)) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [findings, severityFilter, toolFilter, searchQuery]);
+
+  async function handleCancel() {
+    if (!scan) return;
+    setCancelling(true);
+    setActionMessage(null);
+    setError(null);
+    try {
+      const res = await api.cancelScan(scan.id);
+      setScan(res.scan);
+      setActionMessage('Scan cancellation requested.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to cancel scan');
+    } finally {
+      setCancelling(false);
+    }
+  }
+
+  async function handleRetryDojo() {
+    if (!scan) return;
+    setRetryingDojo(true);
+    setActionMessage(null);
+    setError(null);
+    try {
+      await api.retryDefectDojo(scan.id);
+      setActionMessage('DefectDojo sync retry has been queued.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to queue DefectDojo retry');
+    } finally {
+      setRetryingDojo(false);
+    }
+  }
+
+  const canCancel = scan && scan.status !== 'completed' && scan.status !== 'cancelled';
+
+  return (
+    <div className="mx-auto max-w-7xl space-y-6">
+      {/* Header */}
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <div className="flex items-center gap-3">
+            <Link
+              href="/"
+              className="text-xs font-medium text-slate-400 hover:text-cyan-300"
+            >
+              &larr; Dashboard
+            </Link>
+            {scan && (
+              <span
+                className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium capitalize ${statusBadgeClass(
+                  scan.status,
+                )}`}
+              >
+                {scan.status}
+              </span>
+            )}
+          </div>
+          <h1 className="mt-2 font-mono text-xl font-bold text-white">
+            {scan ? scan.repoUrl : `Scan ${scanId}`}
+          </h1>
+          {scan && (
+            <div className="mt-1 flex flex-wrap items-center gap-4 text-xs text-slate-400">
+              <span>
+                Branch: <strong className="font-mono text-slate-200">{scan.branch}</strong>
+              </span>
+              {scan.commitSha && (
+                <span>
+                  Commit:{' '}
+                  <strong className="font-mono text-slate-200">
+                    {scan.commitSha.slice(0, 12)}
+                  </strong>
+                </span>
+              )}
+              <span>Created: {new Date(scan.createdAt).toLocaleString()}</span>
+            </div>
+          )}
+        </div>
+
+        {/* Action Buttons */}
+        <div className="flex flex-wrap items-center gap-2.5">
+          {scan?.defectdojoEngagementUrl && (
+            <a
+              href={scan.defectdojoEngagementUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="rounded-md bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-500"
+            >
+              Open DefectDojo &nearr;
+            </a>
+          )}
+
+          {scan?.sonarqubeUrl && (
+            <a
+              href={scan.sonarqubeUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="rounded-md bg-teal-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-500"
+            >
+              Open SonarQube &nearr;
+            </a>
+          )}
+
+          <button
+            type="button"
+            onClick={() => void handleRetryDojo()}
+            disabled={!scan || retryingDojo}
+            className="rounded-md border border-slate-700 bg-surface-800 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-surface-700 disabled:opacity-50"
+          >
+            {retryingDojo ? 'Queueing...' : 'Retry DefectDojo Sync'}
+          </button>
+
+          {canCancel && (
+            <button
+              type="button"
+              onClick={() => void handleCancel()}
+              disabled={cancelling}
+              className="rounded-md border border-rose-500/40 bg-rose-950/50 px-3.5 py-2 text-xs font-semibold text-rose-200 hover:bg-rose-900/60 disabled:opacity-50"
+            >
+              {cancelling ? 'Cancelling...' : 'Cancel Scan'}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {error && (
+        <div className="rounded-lg border border-rose-500/40 bg-rose-950/30 p-4 text-sm text-rose-200">
+          {error}
+        </div>
+      )}
+
+      {actionMessage && (
+        <div className="rounded-lg border border-emerald-500/40 bg-emerald-950/30 p-4 text-sm text-emerald-200">
+          {actionMessage}
+        </div>
+      )}
+
+      {scan?.errorMessage && (
+        <div className="rounded-lg border border-rose-500/40 bg-rose-950/30 p-4 text-xs text-rose-200">
+          <div className="font-semibold text-rose-300">Scan Error</div>
+          <pre className="mt-1 whitespace-pre-wrap font-mono">{scan.errorMessage}</pre>
+        </div>
+      )}
+
+      {loading ? (
+        <div className="rounded-lg border border-slate-800 bg-surface-900 p-8 text-center text-sm text-slate-400">
+          Loading scan details...
+        </div>
+      ) : (
+        <>
+          {/* Pipeline Stage / Job Status List */}
+          <div className="rounded-lg border border-slate-800 bg-surface-900 p-5">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-white">Pipeline Stages &amp; Jobs</h2>
+              <span className="text-xs text-slate-400">{jobs.length} job(s)</span>
+            </div>
+
+            {jobs.length === 0 ? (
+              <p className="mt-3 text-xs text-slate-400">
+                No jobs have started yet. Waiting for worker pickup...
+              </p>
+            ) : (
+              <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+                {jobs.map((job) => (
+                  <div
+                    key={job.id}
+                    className="rounded-md border border-slate-800 bg-surface-950/80 p-3.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-xs font-semibold text-white">
+                        {job.jobName}
+                      </span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-medium capitalize ${statusBadgeClass(
+                          job.status,
+                        )}`}
+                      >
+                        {job.status}
+                      </span>
+                    </div>
+                    <div className="mt-2 space-y-1 text-[11px] text-slate-400">
+                      <div>
+                        Stage: <span className="font-mono text-slate-200">{job.stage}</span>
+                      </div>
+                      <div className="truncate" title={job.image}>
+                        Image: <span className="font-mono text-slate-300">{job.image}</span>
+                      </div>
+                      {job.exitCode !== null && (
+                        <div>
+                          Exit Code:{' '}
+                          <span
+                            className={`font-mono font-semibold ${
+                              job.exitCode === 0 ? 'text-emerald-400' : 'text-rose-400'
+                            }`}
+                          >
+                            {job.exitCode}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Tabs */}
+          <div className="border-b border-slate-800">
+            <nav className="-mb-px flex gap-6">
+              <button
+                type="button"
+                onClick={() => setActiveTab('logs')}
+                className={`border-b-2 pb-3 text-sm font-medium transition-colors ${
+                  activeTab === 'logs'
+                    ? 'border-cyan-400 text-cyan-300'
+                    : 'border-transparent text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Real-time Logs ({logLines.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('report')}
+                className={`border-b-2 pb-3 text-sm font-medium transition-colors ${
+                  activeTab === 'report'
+                    ? 'border-cyan-400 text-cyan-300'
+                    : 'border-transparent text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Read-only Report Summary ({findings.length})
+              </button>
+            </nav>
+          </div>
+
+          {/* Tab Content: Real-time SSE Log Viewer */}
+          {activeTab === 'logs' && (
+            <div className="overflow-hidden rounded-lg border border-slate-800 bg-surface-900">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-surface-800/70 px-4 py-2.5 text-xs">
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`inline-block h-2 w-2 rounded-full ${
+                      sseStatus === 'connected'
+                        ? 'bg-emerald-400'
+                        : sseStatus === 'connecting'
+                          ? 'bg-amber-400'
+                          : 'bg-slate-500'
+                    }`}
+                  />
+                  <span className="font-medium text-slate-200">
+                    SSE Log Stream ({sseStatus})
+                  </span>
+                </div>
+                <div className="flex items-center gap-3">
+                  <label className="inline-flex items-center gap-1.5 text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={autoScroll}
+                      onChange={(e) => setAutoScroll(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded border-slate-600 bg-surface-950"
+                    />
+                    Auto-scroll
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setLogLines([])}
+                    className="rounded border border-slate-700 px-2 py-0.5 text-slate-300 hover:bg-surface-700"
+                  >
+                    Clear View
+                  </button>
+                </div>
+              </div>
+
+              {/* Plain-text <pre> rendering strictly prevents HTML/XSS injection */}
+              <pre
+                ref={logContainerRef}
+                className="h-[480px] overflow-auto bg-[#070b12] p-4 font-mono text-xs leading-relaxed text-slate-200 whitespace-pre-wrap break-words"
+              >
+                {logLines.length > 0
+                  ? logLines.join('\n')
+                  : 'Waiting for log output from scanner worker...'}
+              </pre>
+            </div>
+          )}
+
+          {/* Tab Content: Read-only Report Summary */}
+          {activeTab === 'report' && (
+            <div className="space-y-5">
+              {/* Severity Cards */}
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+                <div className="rounded-lg border border-rose-500/30 bg-rose-950/20 p-4">
+                  <div className="text-xs font-medium uppercase text-rose-300">Critical</div>
+                  <div className="mt-1 text-2xl font-bold text-rose-400">
+                    {severityCounts.critical}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-orange-500/30 bg-orange-950/20 p-4">
+                  <div className="text-xs font-medium uppercase text-orange-300">High</div>
+                  <div className="mt-1 text-2xl font-bold text-orange-400">
+                    {severityCounts.high}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-amber-500/30 bg-amber-950/20 p-4">
+                  <div className="text-xs font-medium uppercase text-amber-300">Medium</div>
+                  <div className="mt-1 text-2xl font-bold text-amber-400">
+                    {severityCounts.medium}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-sky-500/30 bg-sky-950/20 p-4">
+                  <div className="text-xs font-medium uppercase text-sky-300">Low</div>
+                  <div className="mt-1 text-2xl font-bold text-sky-400">
+                    {severityCounts.low}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-700 bg-surface-900 p-4">
+                  <div className="text-xs font-medium uppercase text-slate-400">Info</div>
+                  <div className="mt-1 text-2xl font-bold text-slate-200">
+                    {severityCounts.info}
+                  </div>
+                </div>
+              </div>
+
+              {/* Filters */}
+              <div className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-800 bg-surface-900 p-4">
+                <input
+                  type="text"
+                  placeholder="Search title, file path, rule ID..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="min-w-[220px] flex-1 rounded-md border border-slate-700 bg-surface-950 px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:border-cyan-500 focus:outline-none"
+                />
+                <select
+                  value={severityFilter}
+                  onChange={(e) => setSeverityFilter(e.target.value)}
+                  className="rounded-md border border-slate-700 bg-surface-950 px-3 py-1.5 text-xs text-white focus:border-cyan-500 focus:outline-none"
+                >
+                  <option value="all">All Severities</option>
+                  <option value="critical">Critical</option>
+                  <option value="high">High</option>
+                  <option value="medium">Medium</option>
+                  <option value="low">Low</option>
+                  <option value="info">Info</option>
+                </select>
+                <select
+                  value={toolFilter}
+                  onChange={(e) => setToolFilter(e.target.value)}
+                  className="rounded-md border border-slate-700 bg-surface-950 px-3 py-1.5 text-xs text-white focus:border-cyan-500 focus:outline-none"
+                >
+                  <option value="all">All Tools</option>
+                  {distinctTools.map((tool) => (
+                    <option key={tool} value={tool}>
+                      {tool}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Filterable Findings Table */}
+              <div className="overflow-hidden rounded-lg border border-slate-800 bg-surface-900">
+                {filteredFindings.length === 0 ? (
+                  <div className="p-8 text-center text-sm text-slate-400">
+                    {findings.length === 0
+                      ? 'No findings recorded for this scan.'
+                      : 'No findings match the current filters.'}
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="min-w-full divide-y divide-slate-800 text-left text-xs">
+                      <thead className="bg-surface-800/70 uppercase text-slate-400">
+                        <tr>
+                          <th className="px-4 py-3 font-medium">Severity</th>
+                          <th className="px-4 py-3 font-medium">Tool</th>
+                          <th className="px-4 py-3 font-medium">Title &amp; Rule</th>
+                          <th className="px-4 py-3 font-medium">Location</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800/80">
+                        {filteredFindings.map((finding) => (
+                          <tr key={finding.id} className="hover:bg-surface-800/40">
+                            <td className="px-4 py-3 align-top">
+                              <span
+                                className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold uppercase ${severityBadgeClass(
+                                  finding.severity,
+                                )}`}
+                              >
+                                {finding.severity}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 align-top font-mono text-slate-300">
+                              {finding.tool}
+                            </td>
+                            <td className="px-4 py-3 align-top">
+                              <div className="font-medium text-white">{finding.title}</div>
+                              {finding.ruleId && (
+                                <div className="mt-0.5 font-mono text-[11px] text-cyan-400">
+                                  {finding.ruleId}
+                                </div>
+                              )}
+                              {finding.description && (
+                                <p className="mt-1 max-w-2xl text-[11px] text-slate-400 whitespace-pre-wrap">
+                                  {finding.description}
+                                </p>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 align-top font-mono text-[11px] text-slate-300">
+                              {finding.filePath
+                                ? `${finding.filePath}${finding.line ? `:${finding.line}` : ''}`
+                                : '—'}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
