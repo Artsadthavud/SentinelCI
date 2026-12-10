@@ -9,6 +9,7 @@
 | ข้อ | หัวข้อ | ขนาด | สถานะ |
 |---|---|---|---|
 | [004](./004-egress-allowlist-sync-to-squid.md) | ซิงก์ Egress Allowlist จากหน้า `/settings` ไปยัง `egress-proxy` (Squid) อัตโนมัติ | M | เปิด |
+| [006](./006-dashboard-latest-scan-per-project.md) | Security Dashboard ยึดผลสแกนล่าสุดของแต่ละโปรเจกต์ (ไม่บวกทบทุกครั้งที่สแกนซ้ำ) | M | เปิด |
 
 ## จอดไว้ (Parked)
 | ข้อ | หัวข้อ | เหตุผล |
