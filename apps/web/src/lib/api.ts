@@ -308,7 +308,7 @@ export async function fetchScanArtifactBlob(
 
 export async function fetchEngagementReportBlob(
   scanId: string,
-  format: 'html' | 'pdf',
+  format: 'html' | 'pdf' | 'csv',
   activeOnly = true,
 ): Promise<{ blob: Blob; filename: string }> {
   const token = getAuthToken();

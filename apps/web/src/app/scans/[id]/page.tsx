@@ -107,7 +107,7 @@ export default function ScanDetailPage() {
 
   const [cancelling, setCancelling] = useState(false);
   const [retryingDojo, setRetryingDojo] = useState(false);
-  const [downloadingReport, setDownloadingReport] = useState<'html' | 'pdf' | null>(null);
+  const [downloadingReport, setDownloadingReport] = useState<'html' | 'pdf' | 'csv' | null>(null);
 
   // Artifacts
   const [artifacts, setArtifacts] = useState<ScanArtifactRecord[]>([]);
@@ -376,7 +376,7 @@ export default function ScanDetailPage() {
     }
   }
 
-  async function handleDownloadEngagementReport(format: 'html' | 'pdf') {
+  async function handleDownloadEngagementReport(format: 'html' | 'pdf' | 'csv') {
     if (!scan) return;
     setDownloadingReport(format);
     setActionMessage(null);
@@ -504,6 +504,14 @@ export default function ScanDetailPage() {
                 className="rounded-md border border-indigo-500/40 bg-indigo-500/15 px-3 py-2 text-xs font-semibold text-indigo-200 hover:bg-indigo-500/25 disabled:opacity-50"
               >
                 {downloadingReport === 'pdf' ? 'Generating PDF...' : 'Report PDF'}
+              </button>
+              <button
+                type="button"
+                disabled={downloadingReport !== null}
+                onClick={() => void handleDownloadEngagementReport('csv')}
+                className="rounded-md border border-indigo-500/40 bg-indigo-500/15 px-3 py-2 text-xs font-semibold text-indigo-200 hover:bg-indigo-500/25 disabled:opacity-50"
+              >
+                {downloadingReport === 'csv' ? 'Generating CSV...' : 'Report CSV'}
               </button>
             </>
           )}

@@ -677,3 +677,68 @@ export async function renderEngagementReportPdf(
     doc.end();
   });
 }
+
+const CSV_HEADERS = [
+  'Severity',
+  'Title',
+  'Status',
+  'Active',
+  'Verified',
+  'Mitigated',
+  'False Positive',
+  'File',
+  'Line',
+  'CWE',
+  'Tool',
+  'Description',
+  'Mitigation',
+  'Finding ID',
+  'Test ID',
+] as const;
+
+const CSV_FORMULA_PREFIX = /^[=+\-@\t\r]/;
+
+/**
+ * Neutralizes spreadsheet formula injection (CSV injection). Values beginning with
+ * = + - @ TAB or CR are prefixed with a single quote so Excel/Sheets treat them as text.
+ */
+function neutralizeCsvFormula(value: string): string {
+  return CSV_FORMULA_PREFIX.test(value) ? `'${value}` : value;
+}
+
+function escapeCsvCell(value: unknown): string {
+  const raw = value === null || value === undefined ? '' : String(value);
+  const safe = neutralizeCsvFormula(raw);
+  if (/[",\r\n]/.test(safe) || safe !== raw) {
+    return `"${safe.replace(/"/g, '""')}"`;
+  }
+  return safe;
+}
+
+export function renderEngagementReportCsv(data: EngagementReportData): string {
+  const rows: string[] = [CSV_HEADERS.join(',')];
+
+  for (const f of data.findings) {
+    const cells: unknown[] = [
+      normalizeSeverity(f.severity),
+      f.title,
+      findingStatusLabel(f),
+      f.active,
+      f.verified,
+      f.isMitigated,
+      f.falsePositive,
+      f.filePath ?? '',
+      f.line ?? '',
+      f.cwe ? `CWE-${f.cwe}` : '',
+      f.toolName,
+      f.description,
+      f.mitigation,
+      f.id,
+      f.testId,
+    ];
+    rows.push(cells.map(escapeCsvCell).join(','));
+  }
+
+  // UTF-8 BOM so Excel detects Thai text correctly; CRLF per RFC 4180.
+  return `\uFEFF${rows.join('\r\n')}\r\n`;
+}
