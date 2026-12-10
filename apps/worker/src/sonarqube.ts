@@ -54,9 +54,16 @@ export function rewriteSonarQubeUrl(
   return parsed.toString();
 }
 
+const MASKED_TOKEN = '[MASKED]';
+
+/**
+ * @param internalHostHint The SONAR_HOST_URL the job was given. Worker masks every scanner_secret
+ * value in logs, including this URL, so a masked prefix is restored from this known value.
+ */
 export function extractSonarQubeUrlFromLog(
   log: string,
   publicBaseUrl = 'http://localhost:9000',
+  internalHostHint?: string,
 ): string | null {
   if (!log) {
     return null;
@@ -64,9 +71,18 @@ export function extractSonarQubeUrlFromLog(
 
   for (const pattern of DASHBOARD_PATTERNS) {
     const match = pattern.exec(log);
-    if (match?.[1]) {
-      return rewriteSonarQubeUrl(match[1], publicBaseUrl);
+    if (!match?.[1]) {
+      continue;
     }
+
+    let raw = match[1];
+    if (raw.startsWith(MASKED_TOKEN)) {
+      if (!internalHostHint) {
+        return null;
+      }
+      raw = internalHostHint.replace(/\/+$/, '') + raw.slice(MASKED_TOKEN.length);
+    }
+    return rewriteSonarQubeUrl(raw, publicBaseUrl);
   }
 
   return null;

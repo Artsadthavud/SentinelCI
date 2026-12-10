@@ -43,6 +43,22 @@ describe('extractSonarQubeUrlFromLog', () => {
     expect(extractSonarQubeUrlFromLog(fileLog, 'http://localhost:9000')).toBeNull();
   });
 
+  it('restores the masked SonarQube host using the known SONAR_HOST_URL (the host is masked as a secret value in logs)', () => {
+    const log =
+      'INFO: ANALYSIS SUCCESSFUL, you can find the results at: [MASKED]/dashboard?id=my-app';
+
+    expect(
+      extractSonarQubeUrlFromLog(log, 'http://localhost:9000', 'http://sonarqube:9000'),
+    ).toBe('http://localhost:9000/dashboard?id=my-app');
+  });
+
+  it('does not restore masked values when no host hint is given', () => {
+    const log =
+      'INFO: ANALYSIS SUCCESSFUL, you can find the results at: [MASKED]/dashboard?id=my-app';
+
+    expect(extractSonarQubeUrlFromLog(log, 'http://localhost:9000')).toBeNull();
+  });
+
   it('returns null when log does not contain a SonarQube URL', () => {
     expect(extractSonarQubeUrlFromLog('INFO: Just some random log\n', 'http://localhost:9000')).toBeNull();
   });

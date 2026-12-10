@@ -1,6 +1,6 @@
-# Issue 005: รองรับการสแกนด้วย SonarQube (Profile `dev-sonar` ใน Docker Compose + ปุ่ม Open SonarQube อัตโนมัติ)
+﻿# Issue 005: รองรับการสแกนด้วย SonarQube (Profile `dev-sonar` ใน Docker Compose + ปุ่ม Open SonarQube อัตโนมัติ)
 
-- **สถานะ:** เปิด (Open)
+- **สถานะ:** เปิด (Open) — ผ่าน E2E backend แล้ว เหลือตรวจ UI หน้า `/scans/[id]` (ปุ่ม Open SonarQube) ก่อนย้ายไป `done/`
 - **ขนาดงาน:** **M** → เพิ่มขอบเขต Export รายงานผ่าน API แล้ว อาจยืดเป็น **M–L** (คาดว่า 2 sessions + รอ SonarQube Community Edition บูตและทดสอบสแกนจริงผ่าน Docker)
 - **สิ่งที่อาจทำให้งานยืด:**
   - การบูต SonarQube Community Edition (`sonarqube:lts-community` ต้องใช้ RAM ~2 GB และเวลาเริ่มต้นครั้งแรก ~1–2 นาที)
@@ -60,3 +60,22 @@
 - [ ] Job `sonarqube-export` ดึง issues / hotspots / quality gate ผ่าน REST API และบันทึกเป็น Artifact (`.json` + `.html`) โดยไม่มี `SONAR_TOKEN` หลุดใน Log หรือไฟล์
 - [ ] รายงาน SonarQube (`sonarqube-issues.json`) แสดงตัวเลขใน Read-only Report Summary ได้
 - [ ] อัปเดต `apps/web/content/USER_GUIDE.md` เรียบร้อย
+
+---
+
+## ผลการทดสอบ E2E (2026-12-11)
+- [x] docker compose --profile dev-sonar up -d บูต SonarQube 9.9.8 ได้ที่ http://localhost:9000 (ต้องตั้ง m.max_map_count=524288 ก่อน, ระบุไว้ในคู่มือ)
+- [x] Job sonarqube-scan สแกนสำเร็จ (repo ทดสอบ OWASP/NodeGoat) ไม่ติด 
+o space left on device หรือ proxy error
+- [x] scans.sonarqubeUrl ถูกบันทึกอัตโนมัติเป็น http://localhost:9000/dashboard?id=my-app และ URL เปิดได้ (HTTP 200)
+- [ ] ปุ่ม **Open SonarQube** ในหน้า /scans/[id] — ยังไม่ได้ตรวจใน browser (ต้องล็อกอิน)
+- [x] Job sonarqube-export ดึง issues/hotspots/measures/quality gate และบันทึก sonarqube-issues.json + sonarqube-report.html สำเร็จ
+- [x] ไม่พบ SONAR_TOKEN ใน log หรือ artifact (ตรวจด้วยการค้นหาค่า Token จริง)
+- [x] Report Summary แสดงตัวเลข SonarQube (รวม 148 รายการ: high 56, medium 61, low 24, info 7)
+- [x] egress-proxy และ Job Container hardening ไม่มีการเปลี่ยนแปลง
+
+### บั๊กที่พบจาก E2E และแก้แล้ว
+1. **sonar-scanner เขียน /workspace/.sonar ไม่ได้** — image รันด้วย uid 1000 แต่ workspace ที่ worker สร้างเป็น root mode 0700 → เพิ่ม makeWorkspaceWritable (pps/worker/src/workspace-permissions.ts, TDD)
+2. **URL Dashboard ว่าง** — worker mask ค่าทุกตัวใน scanner_secret รวม SONAR_HOST_URL ทำให้ log เป็น [MASKED]/dashboard → parser คืนค่า host จาก SONAR_HOST_URL ที่รู้อยู่แล้ว (TDD) โดยไม่ลดการ mask ความลับ
+3. **export ได้ HTTP 401** — SonarQube 9.9 ไม่รองรับ Bearer สำหรับ User Token → เปลี่ยนเป็น Basic auth (token เป็น username, password ว่าง) ในตัวอย่างคู่มือ
+4. **ผู้ใช้ SonarQube ตั้งไว้ที่คู่มือ** — ต้องตั้ง m.max_map_count ก่อนบูต (ไม่เช่นนั้น schema สร้างค้างแล้วล้ม)

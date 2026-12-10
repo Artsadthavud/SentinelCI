@@ -1,4 +1,4 @@
-# คู่มือการใช้งาน SentinelCI
+﻿# คู่มือการใช้งาน SentinelCI
 
 คู่มือนี้แนะนำขั้นตอนการใช้งานระบบสแกน Source Code ตาม Pipeline `.gitlab-ci.yml` ตั้งแต่การเข้าสู่ระบบ การจัดการ Template การสั่งสแกน ไปจนถึงการอ่านผลและส่งต่อรายงาน
 
@@ -116,15 +116,19 @@
 SentinelCI รองรับทั้งการเชื่อมต่อกับ **SonarQube / SonarCloud ภายนอก** และการเปิด **SonarQube Community Edition** บนเครื่องเดียวผ่าน Docker Compose profile `dev-sonar`
 
 ### 8.1 เปิด SonarQube Community Edition สำหรับทดสอบบนเครื่องเดียว
+**ขั้นตอนบังคับก่อนบูต:** SonarQube (Elasticsearch ภายใน) ต้องการค่า `vm.max_map_count` อย่างน้อย `524288` มิฉะนั้นฐานข้อมูลจะสร้างไม่สำเร็จและ container หยุดทำงาน
+- **Docker Desktop บน Windows (WSL2):** รันใน PowerShell `wsl -d docker-desktop sysctl -w vm.max_map_count=524288`
+- **Linux:** รัน `sudo sysctl -w vm.max_map_count=524288`
+
 ```bash
 docker compose --profile dev-sonar up -d
 ```
 - เข้าใช้งานได้ที่ `http://localhost:9000` (ครั้งแรกอาจใช้เวลาบูตประมาณ 1–2 นาที และใช้ RAM ~2 GB)
-- ค่าเริ่มต้น login ครั้งแรกคือ `admin` / `admin` (ระบบจะให้ตั้งรหัสผ่านใหม่)
+- ค่าเริ่มต้น login ครั้งแรกคือ `admin` / `admin` ระบบ SonarQube จะให้ตั้งรหัสผ่านใหม่ (ห้ามใช้รหัสเริ่มต้นนี้บนเครื่องที่เข้าถึงจากภายนอก)
 - หากเปิดให้เข้าจาก URL อื่นที่ไม่ใช่ `http://localhost:9000` ให้ตั้งค่าตัวแปร `SONARQUBE_PUBLIC_URL` ใน environment ของ `worker`
 
 ### 8.2 สร้าง Token และตั้งค่า Policy ใน `/settings`
-1. บน SonarQube ไปที่ **My Account → Security → Generate Tokens** สร้าง Token ประเภท **Global Analysis Token** (หรือ **User Token**)
+1. บน SonarQube ไปที่ **My Account → Security → Generate Tokens** สร้าง **User Token** (สำหรับใช้ทั้ง `sonarqube-scan` และ `sonarqube-export` ผ่าน REST API)
 2. ใน SentinelCI ไปที่ `/settings` → **Credentials Vault** → กดเพิ่ม Secret ประเภท `scanner_secret` เลือก Preset **SonarQube Token** แล้วใส่:
    - `SONAR_TOKEN`: Token ที่สร้างจาก SonarQube
    - `SONAR_HOST_URL`: `http://sonarqube:9000` (สำหรับ `dev-sonar` ภายใน Docker) หรือ URL ของ SonarQube/SonarCloud จริง
@@ -147,9 +151,12 @@ sonarqube-scan:
     entrypoint: [""]
   variables:
     SONAR_USER_HOME: "/workspace/.sonar"
-    SONAR_PROJECT_KEY: "my-app"
+    SONAR_PROJECT_PREFIX: "my-app"
   script:
-    - sonar-scanner -Dsonar.projectKey="${SONAR_PROJECT_KEY}" -Dsonar.sources=. -Dsonar.host.url="${SONAR_HOST_URL}"
+    - SAFE_BRANCH=$(echo "${CI_COMMIT_BRANCH:-main}" | tr -cs 'a-zA-Z0-9._-' '-' | sed 's/^-//;s/-$//')
+    - PROJECT_KEY="${SONAR_PROJECT_PREFIX}-${SAFE_BRANCH}"
+    - echo "${PROJECT_KEY}" > .sonar-project-key
+    - sonar-scanner -Dsonar.projectKey="${PROJECT_KEY}" -Dsonar.projectName="${SONAR_PROJECT_PREFIX} (${CI_COMMIT_BRANCH:-main})" -Dsonar.sources=. -Dsonar.host.url="${SONAR_HOST_URL}"
   after_script:
     - rm -rf /workspace/.sonar
 
@@ -159,16 +166,22 @@ sonarqube-export:
     name: python:3.12-alpine
     entrypoint: [""]
   variables:
-    SONAR_PROJECT_KEY: "my-app"
+    SONAR_PROJECT_PREFIX: "my-app"
   script:
     - |
       python3 - <<'PY'
-      import html, json, os, time, urllib.parse, urllib.request
+      import base64, html, json, os, re, time, urllib.parse, urllib.request
 
       host = os.environ.get("SONAR_HOST_URL", "http://sonarqube:9000").rstrip("/")
       token = os.environ["SONAR_TOKEN"]
-      project_key = os.environ.get("SONAR_PROJECT_KEY", "my-app")
-      headers = {"Authorization": f"Bearer {token}"}
+      if os.path.exists(".sonar-project-key"):
+          project_key = open(".sonar-project-key", encoding="utf-8").read().strip()
+      else:
+          prefix = os.environ.get("SONAR_PROJECT_PREFIX", "my-app")
+          safe_branch = re.sub(r"[^a-zA-Z0-9._-]+", "-", os.environ.get("CI_COMMIT_BRANCH", "main")).strip("-")
+          project_key = f"{prefix}-{safe_branch}"
+      auth = base64.b64encode(f"{token}:".encode("utf-8")).decode("ascii")  # SonarQube user token ใช้ Basic auth (token เป็น username, password ว่าง)
+      headers = {"Authorization": f"Basic {auth}"}
 
       def fetch_json(path):
           req = urllib.request.Request(f"{host}{path}", headers=headers)
@@ -197,14 +210,14 @@ sonarqube-export:
       q_key = urllib.parse.quote(project_key)
       issues, page = [], 1
       while True:
-          data = fetch_json(f"/api/issues/search?componentKeys={q_key}&ps=500&p={page}")
+          data = fetch_json(f"/api/issues/search?components={q_key}&ps=500&p={page}")
           batch = data.get("issues", [])
           issues.extend(batch)
           if len(issues) >= data.get("paging", {}).get("total", 0) or not batch:
               break
           page += 1
 
-      hotspots = fetch_json(f"/api/hotspots/search?projectKey={q_key}&ps=500").get("hotspots", [])
+      hotspots = fetch_json(f"/api/hotspots/search?project={q_key}&ps=500").get("hotspots", [])
       measures = fetch_json(f"/api/measures/component?component={q_key}&metricKeys=bugs,vulnerabilities,code_smells,security_hotspots,coverage,duplicated_lines_density")
       qgate = fetch_json(f"/api/qualitygates/project_status?projectKey={q_key}").get("projectStatus", {})
 

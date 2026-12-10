@@ -44,6 +44,7 @@ import {
   runJobContainer,
 } from './runner.js';
 import { extractSonarQubeUrlFromLog } from './sonarqube.js';
+import { makeWorkspaceWritable } from './workspace-permissions.js';
 import type Docker from 'dockerode';
 
 const SCANS_QUEUE_NAME = 'scans';
@@ -365,6 +366,7 @@ async function handleRunScan(
     workspaceDir = await mkdtemp(
       join(config.workspacesDir, `scanner-ws-${scanId.slice(0, 8)}-`),
     );
+    await makeWorkspaceWritable(workspaceDir);
     const workspaceSubpath = basename(workspaceDir);
 
     await publishEvent(redisPub, scanId, {
@@ -537,6 +539,7 @@ async function handleRunScan(
         const extractedUrl = extractSonarQubeUrlFromLog(
           result.log,
           config.sonarqubePublicUrl,
+          resolvedSecrets.scannerEnv.SONAR_HOST_URL,
         );
         if (extractedUrl) {
           sonarqubeUrl = extractedUrl;

@@ -158,7 +158,7 @@ services:
   # Spin this up locally with:
   #   docker compose --profile dev-sonar up -d
   sonarqube:
-    image: sonarqube:lts-community
+    image: sonarqube:26.12.0.136340-community
     profiles:
       - dev-sonar
     restart: unless-stopped

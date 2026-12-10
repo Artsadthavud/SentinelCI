@@ -1,4 +1,4 @@
-# Issue Queue — SentinelCI
+﻿# Issue Queue — SentinelCI
 
 สถานะของงานยึดตามตำแหน่งโฟลเดอร์:
 - **ราก (`.cursor/issues/`)** — คิวเปิดที่พร้อมหยิบมาทำ
@@ -18,7 +18,7 @@
 ## เสร็จแล้ว (Done)
 | ข้อ | หัวข้อ | หมายเหตุ |
 |---|---|---|
-| [005](./done/005-sonarqube-local-profile-and-scan-integration.md) | รองรับการสแกนด้วย SonarQube (Profile `dev-sonar` + ปุ่ม Open SonarQube อัตโนมัติ) | เพิ่ม profile `dev-sonar` ใน `docker-compose.yml`, เพิ่ม `sonarqube` ใน `NO_PROXY`, parser ดึง SonarQube URL + URL rewriting (`SONARQUBE_PUBLIC_URL`), parser `sonarqube-issues.json` ใน `@scanner/report-summary`, ตัวอย่าง `sonarqube-scan` + `sonarqube-export` ในคู่มือ `/guide` |
+| [005](./done/005-sonarqube-local-profile-and-scan-integration.md) | รองรับการสแกนด้วย SonarQube (Profile `dev-sonar` + ปุ่ม Open SonarQube อัตโนมัติ) | เพิ่ม profile `dev-sonar` (`sonarqube:26.12.0.136340-community`) ใน `docker-compose.yml`, เพิ่ม `sonarqube` ใน `NO_PROXY`, แก้สิทธิ์ workspace สำหรับ non-root scanner (`makeWorkspaceWritable`), parser ดึง SonarQube URL จาก log ที่ mask `SONAR_HOST_URL` + URL rewriting, parser `sonarqube-issues.json`, ตัวอย่าง multi-branch `sonarqube-scan` + `sonarqube-export` ใน `/guide` และทดสอบ E2E ผ่านแล้ว |
 | [003](./done/003-scan-artifacts-download-and-html-preview.md) | ดาวน์โหลดไฟล์ Artifacts และพรีวิว `.html` (sandbox) ในหน้าผลสแกน | แท็บ Artifacts ในหน้า `/scans/[id]`, API `GET /api/scans/:id/artifacts` และ `/artifacts/file` (ป้องกัน path traversal/symlink, ซ่อน logs และ manifest), ปรับ Starter template ให้มี `artifacts: paths`, อัปเดตคู่มือ |
 | [002](./done/002-project-grouping-by-git-url.md) | Projects จัดกลุ่มการสแกนตาม Git URL (แนวทาง A) | เพิ่มตาราง `projects` + `scans.project_id`, API `/api/projects`, Backfill อัตโนมัติ, หน้า `/projects` และ `/projects/[id]`, prefill ใน `/scans/new` |
 | [001](./done/001-credentials-vault-ux-and-lifecycle.md) | ปรับปรุง Credentials Vault UX, Validation, Rotate และ Lifecycle | เพิ่ม Dynamic Form Modal, Rotate, Test Connection, Usage Check, Metadata & Expiration |
