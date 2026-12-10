@@ -8,7 +8,7 @@
 ## คิวเปิด (Open)
 | ข้อ | หัวข้อ | ขนาด | สถานะ |
 |---|---|---|---|
-| [009](./009-project-groups-and-git-repo-import.md) | Project Groups และนำเข้า Repository จาก Git Provider ด้วย Personal Access Token | L | เปิด — พร้อมออกแบบและเริ่มทำใน session ใหม่ |
+| [008](./008-engagement-report-export.md) | ดาวน์โหลดรายงานระดับ Engagement หลายรูปแบบ (CSV / Excel / HTML / PDF / JSON) จาก SentinelCI | M | เปิด — พร้อมออกแบบและเริ่มทำใน session ใหม่ |
 
 ## จอดไว้ (Parked)
 | ข้อ | หัวข้อ | เหตุผล |
@@ -18,6 +18,7 @@
 ## เสร็จแล้ว (Done)
 | ข้อ | หัวข้อ | หมายเหตุ |
 |---|---|---|
+| [009](./done/009-project-groups-and-git-repo-import.md) | Project Groups และนำเข้า Repository จาก Git Provider ด้วย Personal Access Token | เพิ่มตาราง `project_groups` + `projects.group_id`, API CRUD `/api/project-groups`, `POST /api/git/provider-repos` (GitHub/GitLab/Self-Hosted + SSRF guard + 7 unit tests), `POST /api/projects/bulk-import` (รองรับ Auto-group ตาม Namespace), UI `/projects` แบบ Filter Pills + Group Manager + Import Wizard (responsive 375px), อัปเดตคู่มือ `/guide` |
 | [008](./done/008-engagement-report-export.md) | ดาวน์โหลดรายงานระดับ Engagement หลายรูปแบบ (HTML / PDF / CSV) จาก SentinelCI | เพิ่ม `GET /api/scans/:id/engagement-report?format=html|pdf|csv` ดึงข้อมูลจาก DefectDojo API v2 (พร้อม pagination, XSS escape, CSV formula injection protection, UTF-8 BOM, PDF ด้วย `pdfkit` + 11 unit tests), ปุ่ม **Report HTML / PDF / CSV** บน `/scans/[id]`, ทดสอบ E2E กับ DefectDojo จริงและ ~375px แล้ว, อัปเดตคู่มือ `/guide` (ไม่ทำ Excel/JSON ตามที่ผู้ใช้เลือก) |
 | [007](./done/007-sonarqube-results-to-defectdojo.md) | ส่งผล SonarQube เข้า DefectDojo อัตโนมัติผ่าน Pipeline (Generic Findings Import จาก `sonarqube-issues.json`) | `sonarqube-issues.json` ไม่ถูกส่งเข้า DefectDojo มาก่อน → ตอนนี้ Worker สร้าง payload `dojo-generic.json` แล้วส่ง Test `SonarQube` อัตโนมัติ (+ retry, dedupe ด้วย key ของ SonarQube), E2E ผ่านกับ DefectDojo จริง, อัปเดตคู่มือ `/guide` |
 | [006](./done/006-dashboard-latest-scan-per-project.md) | Security Dashboard ยึดผลสแกนล่าสุดของแต่ละโปรเจกต์ (ไม่บวกทบทุกครั้งที่สแกนซ้ำ) | `GET /api/projects` เพิ่ม `latestCompletedScan` (ฟังก์ชันเลือกผลล่าสุดที่สำเร็จ + 6 unit tests), การ์ดสรุป Dashboard นับจากผลสำเร็จล่าสุดของแต่ละโปรเจกต์เท่านั้น, ป้าย **Latest** ในตาราง, อัปเดตคู่มือ `/guide` |

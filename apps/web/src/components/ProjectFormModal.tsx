@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import {
   api,
   type CredentialRecord,
+  type ProjectGroupRecord,
   type ProjectRecord,
   type TemplateRecord,
 } from '@/lib/api';
@@ -14,6 +15,7 @@ interface ProjectFormModalProps {
   editingProject: ProjectRecord | null;
   credentials: CredentialRecord[];
   templates: TemplateRecord[];
+  groups?: ProjectGroupRecord[];
   onClose: () => void;
   onSaved: (project: ProjectRecord) => void;
 }
@@ -23,6 +25,7 @@ export function ProjectFormModal({
   editingProject,
   credentials,
   templates,
+  groups = [],
   onClose,
   onSaved,
 }: ProjectFormModalProps) {
@@ -31,6 +34,7 @@ export function ProjectFormModal({
   const [defaultBranch, setDefaultBranch] = useState('main');
   const [defaultTemplateId, setDefaultTemplateId] = useState('');
   const [defaultCredentialId, setDefaultCredentialId] = useState('');
+  const [groupId, setGroupId] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -43,12 +47,14 @@ export function ProjectFormModal({
       setDefaultBranch(editingProject.defaultBranch || 'main');
       setDefaultTemplateId(editingProject.defaultTemplateId ?? '');
       setDefaultCredentialId(editingProject.defaultCredentialId ?? '');
+      setGroupId(editingProject.groupId ?? '');
     } else {
       setName('');
       setRepoUrl('');
       setDefaultBranch('main');
       setDefaultTemplateId('');
       setDefaultCredentialId('');
+      setGroupId('');
     }
   }, [open, editingProject]);
 
@@ -71,6 +77,7 @@ export function ProjectFormModal({
         defaultBranch: defaultBranch.trim() || 'main',
         defaultTemplateId: defaultTemplateId || null,
         defaultCredentialId: defaultCredentialId || null,
+        groupId: groupId || null,
       };
 
       const res = editingProject
@@ -137,6 +144,24 @@ export function ProjectFormModal({
             <p className="mt-1 text-[11px] text-slate-400">
               ระบบจะ normalize URL อัตโนมัติ (เช่นตัด <code>.git</code> ท้าย URL) เพื่อไม่ให้ซ้ำซ้อน
             </p>
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-xs font-medium text-slate-300">
+              Project Group
+            </label>
+            <select
+              value={groupId}
+              onChange={(e) => setGroupId(e.target.value)}
+              className="w-full rounded-md border border-slate-700 bg-surface-950 px-3 py-2 text-sm text-white focus:border-cyan-500 focus:outline-none"
+            >
+              <option value="">ไม่จัดกลุ่ม (Ungrouped)</option>
+              {groups.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div>

@@ -67,6 +67,20 @@ export const templates = pgTable('templates', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
+export const projectGroups = pgTable(
+  'project_groups',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    name: text('name').notNull(),
+    description: text('description'),
+    color: text('color').default('cyan'),
+    createdBy: uuid('created_by').references(() => users.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('project_groups_user_name_uidx').on(table.createdBy, table.name)],
+);
+
 export const projects = pgTable(
   'projects',
   {
@@ -78,6 +92,9 @@ export const projects = pgTable(
       onDelete: 'set null',
     }),
     defaultCredentialId: uuid('default_credential_id').references(() => credentials.id, {
+      onDelete: 'set null',
+    }),
+    groupId: uuid('group_id').references(() => projectGroups.id, {
       onDelete: 'set null',
     }),
     createdBy: uuid('created_by').references(() => users.id, { onDelete: 'cascade' }),

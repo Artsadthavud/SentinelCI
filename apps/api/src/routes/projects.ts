@@ -5,6 +5,7 @@ import {
   credentials,
   extractProjectNameFromUrl,
   normalizeRepoUrl,
+  projectGroups,
   projects,
   repoUrlMatchKey,
   scans,
@@ -15,6 +16,7 @@ import { authenticate } from './auth.js';
 import { validateGitUrl } from '../services/git-sync.js';
 import { ensureProjectForRepo, findProjectByRepoUrl } from '../services/project-resolver.js';
 import { selectLatestCompletedScanPerProject } from '../services/dashboard-summary.js';
+import { ALLOWED_GROUP_COLORS } from './project-groups.js';
 
 const idParamSchema = z.object({
   id: z.string().uuid(),
@@ -26,6 +28,7 @@ const createProjectSchema = z.object({
   defaultBranch: z.string().trim().min(1).max(120).default('main'),
   defaultTemplateId: z.string().uuid().optional().nullable(),
   defaultCredentialId: z.string().uuid().optional().nullable(),
+  groupId: z.string().uuid().optional().nullable(),
 });
 
 const updateProjectSchema = z.object({
@@ -34,6 +37,27 @@ const updateProjectSchema = z.object({
   defaultBranch: z.string().trim().min(1).max(120).optional(),
   defaultTemplateId: z.string().uuid().optional().nullable(),
   defaultCredentialId: z.string().uuid().optional().nullable(),
+  groupId: z.string().uuid().optional().nullable(),
+});
+
+const bulkImportSchema = z.object({
+  repos: z
+    .array(
+      z.object({
+        name: z.string().trim().min(1).max(120).optional(),
+        repoUrl: z.string().min(1),
+        defaultBranch: z.string().trim().min(1).max(120).optional().default('main'),
+        namespace: z.string().trim().max(120).optional(),
+      }),
+    )
+    .min(1)
+    .max(100),
+  credentialId: z.string().uuid().optional().nullable(),
+  defaultTemplateId: z.string().uuid().optional().nullable(),
+  groupMode: z.enum(['none', 'existing', 'new', 'auto_namespace']).default('none'),
+  groupId: z.string().uuid().optional().nullable(),
+  newGroupName: z.string().trim().min(1).max(80).optional(),
+  newGroupColor: z.enum(ALLOWED_GROUP_COLORS).optional().default('cyan'),
 });
 
 /**
@@ -75,30 +99,42 @@ export async function registerProjectRoutes(
     async (request, reply) => {
       await backfillUserScansToProjects(db, request.user.id);
 
-      const [userProjects, userScans, allTemplates, allCredentials] = await Promise.all([
-        db
-          .select()
-          .from(projects)
-          .where(eq(projects.createdBy, request.user.id))
-          .orderBy(desc(projects.updatedAt)),
-        db
-          .select({
-            id: scans.id,
-            projectId: scans.projectId,
-            branch: scans.branch,
-            status: scans.status,
-            summaryCountsJson: scans.summaryCountsJson,
-            createdAt: scans.createdAt,
-          })
-          .from(scans)
-          .where(eq(scans.createdBy, request.user.id))
-          .orderBy(desc(scans.createdAt)),
-        db.select({ id: templates.id, name: templates.name }).from(templates),
-        db.select({ id: credentials.id, name: credentials.name }).from(credentials),
-      ]);
+      const query = request.query as { groupId?: string };
+
+      const [userProjects, userScans, allTemplates, allCredentials, userGroups] =
+        await Promise.all([
+          db
+            .select()
+            .from(projects)
+            .where(eq(projects.createdBy, request.user.id))
+            .orderBy(desc(projects.updatedAt)),
+          db
+            .select({
+              id: scans.id,
+              projectId: scans.projectId,
+              branch: scans.branch,
+              status: scans.status,
+              summaryCountsJson: scans.summaryCountsJson,
+              createdAt: scans.createdAt,
+            })
+            .from(scans)
+            .where(eq(scans.createdBy, request.user.id))
+            .orderBy(desc(scans.createdAt)),
+          db.select({ id: templates.id, name: templates.name }).from(templates),
+          db.select({ id: credentials.id, name: credentials.name }).from(credentials),
+          db
+            .select({
+              id: projectGroups.id,
+              name: projectGroups.name,
+              color: projectGroups.color,
+            })
+            .from(projectGroups)
+            .where(eq(projectGroups.createdBy, request.user.id)),
+        ]);
 
       const templateNameById = new Map(allTemplates.map((t) => [t.id, t.name]));
       const credentialNameById = new Map(allCredentials.map((c) => [c.id, c.name]));
+      const groupById = new Map(userGroups.map((g) => [g.id, g]));
 
       const scansByProject = new Map<string, typeof userScans>();
       for (const s of userScans) {
@@ -110,11 +146,21 @@ export async function registerProjectRoutes(
 
       const latestCompletedByProject = selectLatestCompletedScanPerProject(userScans);
 
-      const enriched = userProjects.map((project) => {
+      let filteredProjects = userProjects;
+      if (query.groupId === 'ungrouped') {
+        filteredProjects = userProjects.filter((p) => !p.groupId);
+      } else if (query.groupId) {
+        filteredProjects = userProjects.filter((p) => p.groupId === query.groupId);
+      }
+
+      const enriched = filteredProjects.map((project) => {
         const projectScans = scansByProject.get(project.id) ?? [];
         const latestScan = projectScans[0] ?? null;
+        const grp = project.groupId ? (groupById.get(project.groupId) ?? null) : null;
         return {
           ...project,
+          groupName: grp?.name ?? null,
+          groupColor: grp?.color ?? null,
           defaultTemplateName: project.defaultTemplateId
             ? (templateNameById.get(project.defaultTemplateId) ?? null)
             : null,
@@ -150,7 +196,7 @@ export async function registerProjectRoutes(
         return reply.code(404).send({ error: 'Project not found' });
       }
 
-      const [projectScans, defaultTemplate, defaultCredential] = await Promise.all([
+      const [projectScans, defaultTemplate, defaultCredential, groupRow] = await Promise.all([
         db
           .select()
           .from(scans)
@@ -171,11 +217,24 @@ export async function registerProjectRoutes(
               .where(eq(credentials.id, project.defaultCredentialId))
               .limit(1)
           : Promise.resolve([]),
+        project.groupId
+          ? db
+              .select({
+                id: projectGroups.id,
+                name: projectGroups.name,
+                color: projectGroups.color,
+              })
+              .from(projectGroups)
+              .where(eq(projectGroups.id, project.groupId))
+              .limit(1)
+          : Promise.resolve([]),
       ]);
 
       return reply.send({
         project: {
           ...project,
+          groupName: groupRow[0]?.name ?? null,
+          groupColor: groupRow[0]?.color ?? null,
           defaultTemplateName: defaultTemplate[0]?.name ?? null,
           defaultCredentialName: defaultCredential[0]?.name ?? null,
           scanCount: projectScans.length,
@@ -236,6 +295,22 @@ export async function registerProjectRoutes(
         }
       }
 
+      if (parsed.data.groupId) {
+        const [grp] = await db
+          .select({ id: projectGroups.id })
+          .from(projectGroups)
+          .where(
+            and(
+              eq(projectGroups.id, parsed.data.groupId),
+              eq(projectGroups.createdBy, request.user.id),
+            ),
+          )
+          .limit(1);
+        if (!grp) {
+          return reply.code(400).send({ error: 'Selected project group not found' });
+        }
+      }
+
       const name = parsed.data.name || extractProjectNameFromUrl(normalizedUrl);
 
       const [created] = await db
@@ -246,6 +321,7 @@ export async function registerProjectRoutes(
           defaultBranch: parsed.data.defaultBranch,
           defaultTemplateId: parsed.data.defaultTemplateId ?? null,
           defaultCredentialId: parsed.data.defaultCredentialId ?? null,
+          groupId: parsed.data.groupId ?? null,
           createdBy: request.user.id,
         })
         .returning();
@@ -343,6 +419,22 @@ export async function registerProjectRoutes(
         }
       }
 
+      if (parsed.data.groupId) {
+        const [grp] = await db
+          .select({ id: projectGroups.id })
+          .from(projectGroups)
+          .where(
+            and(
+              eq(projectGroups.id, parsed.data.groupId),
+              eq(projectGroups.createdBy, request.user.id),
+            ),
+          )
+          .limit(1);
+        if (!grp) {
+          return reply.code(400).send({ error: 'Selected project group not found' });
+        }
+      }
+
       const [updated] = await db
         .update(projects)
         .set({
@@ -357,12 +449,180 @@ export async function registerProjectRoutes(
             parsed.data.defaultCredentialId !== undefined
               ? parsed.data.defaultCredentialId
               : existing.defaultCredentialId,
+          groupId:
+            parsed.data.groupId !== undefined ? parsed.data.groupId : existing.groupId,
           updatedAt: new Date(),
         })
         .where(eq(projects.id, existing.id))
         .returning();
 
       return reply.send({ project: updated });
+    },
+  );
+
+  app.post(
+    '/api/projects/bulk-import',
+    { preHandler: authenticate },
+    async (request, reply) => {
+      const parsed = bulkImportSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply
+          .code(400)
+          .send({ error: 'Invalid input', details: parsed.error.flatten() });
+      }
+
+      const data = parsed.data;
+
+      if (data.defaultTemplateId) {
+        const [tmpl] = await db
+          .select({ id: templates.id })
+          .from(templates)
+          .where(eq(templates.id, data.defaultTemplateId))
+          .limit(1);
+        if (!tmpl) {
+          return reply.code(400).send({ error: 'Selected template not found' });
+        }
+      }
+
+      if (data.credentialId) {
+        const [cred] = await db
+          .select({ id: credentials.id })
+          .from(credentials)
+          .where(eq(credentials.id, data.credentialId))
+          .limit(1);
+        if (!cred) {
+          return reply.code(400).send({ error: 'Selected credential not found' });
+        }
+      }
+
+      // Resolve target group(s)
+      let fixedGroupId: string | null = null;
+      const createdGroups: Array<typeof projectGroups.$inferSelect> = [];
+      const groupIdByName = new Map<string, string>();
+
+      if (data.groupMode === 'existing') {
+        if (!data.groupId) {
+          return reply.code(400).send({ error: 'กรุณาเลือก Project Group ปลายทาง' });
+        }
+        const [grp] = await db
+          .select({ id: projectGroups.id })
+          .from(projectGroups)
+          .where(
+            and(
+              eq(projectGroups.id, data.groupId),
+              eq(projectGroups.createdBy, request.user.id),
+            ),
+          )
+          .limit(1);
+        if (!grp) {
+          return reply.code(400).send({ error: 'ไม่พบ Project Group ที่เลือก' });
+        }
+        fixedGroupId = grp.id;
+      } else if (data.groupMode === 'new') {
+        if (!data.newGroupName) {
+          return reply.code(400).send({ error: 'กรุณาระบุชื่อ Project Group ใหม่' });
+        }
+        const [existingGrp] = await db
+          .select()
+          .from(projectGroups)
+          .where(
+            and(
+              eq(projectGroups.createdBy, request.user.id),
+              eq(projectGroups.name, data.newGroupName),
+            ),
+          )
+          .limit(1);
+        if (existingGrp) {
+          fixedGroupId = existingGrp.id;
+        } else {
+          const [createdGrp] = await db
+            .insert(projectGroups)
+            .values({
+              name: data.newGroupName,
+              color: data.newGroupColor,
+              createdBy: request.user.id,
+            })
+            .returning();
+          fixedGroupId = createdGrp.id;
+          createdGroups.push(createdGrp);
+        }
+      } else if (data.groupMode === 'auto_namespace') {
+        const existingGroups = await db
+          .select({ id: projectGroups.id, name: projectGroups.name })
+          .from(projectGroups)
+          .where(eq(projectGroups.createdBy, request.user.id));
+        for (const g of existingGroups) {
+          groupIdByName.set(g.name.toLowerCase(), g.id);
+        }
+      }
+
+      const createdProjects: Array<typeof projects.$inferSelect> = [];
+      const skipped: Array<{ repoUrl: string; reason: string }> = [];
+
+      for (const item of data.repos) {
+        let normalizedUrl: string;
+        try {
+          const safeUrl = validateGitUrl(item.repoUrl);
+          normalizedUrl = normalizeRepoUrl(safeUrl);
+        } catch (err) {
+          skipped.push({
+            repoUrl: item.repoUrl,
+            reason: err instanceof Error ? err.message : 'Invalid Git URL',
+          });
+          continue;
+        }
+
+        const existing = await findProjectByRepoUrl(db, request.user.id, normalizedUrl);
+        if (existing) {
+          skipped.push({ repoUrl: normalizedUrl, reason: 'already_exists' });
+          continue;
+        }
+
+        let targetGroupId = fixedGroupId;
+        if (data.groupMode === 'auto_namespace' && item.namespace) {
+          const nsName = item.namespace.trim().slice(0, 80);
+          if (nsName) {
+            const key = nsName.toLowerCase();
+            let nsGroupId = groupIdByName.get(key) ?? null;
+            if (!nsGroupId) {
+              const [createdGrp] = await db
+                .insert(projectGroups)
+                .values({
+                  name: nsName,
+                  color: data.newGroupColor,
+                  createdBy: request.user.id,
+                })
+                .returning();
+              nsGroupId = createdGrp.id;
+              groupIdByName.set(key, nsGroupId);
+              createdGroups.push(createdGrp);
+            }
+            targetGroupId = nsGroupId;
+          }
+        }
+
+        const name = item.name || extractProjectNameFromUrl(normalizedUrl);
+        const [created] = await db
+          .insert(projects)
+          .values({
+            name,
+            repoUrl: normalizedUrl,
+            defaultBranch: item.defaultBranch || 'main',
+            defaultTemplateId: data.defaultTemplateId ?? null,
+            defaultCredentialId: data.credentialId ?? null,
+            groupId: targetGroupId,
+            createdBy: request.user.id,
+          })
+          .returning();
+
+        createdProjects.push(created);
+      }
+
+      return reply.code(201).send({
+        created: createdProjects,
+        skipped,
+        createdGroups,
+      });
     },
   );
 

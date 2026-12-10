@@ -59,6 +59,19 @@
 3. บนการ์ดของแต่ละโปรเจกต์ สามารถกด **สแกนทันที** (ระบบจะกรอก Repo, Branch, Template และ Credential ให้อัตโนมัติที่หน้า New Scan โดยยังปรับแต่ง YAML Override รายครั้งได้ตามเดิม) หรือกด **ดูประวัติ** เพื่อเปิดหน้า `/projects/[id]` ดูเฉพาะประวัติการสแกนของโปรเจกต์นั้น
 4. สามารถกด **แก้ไข** หรือ **ลบ** โปรเจกต์ได้ตลอดเวลา (การลบโปรเจกต์จะไม่ลบประวัติการสแกนเดิม)
 
+### 4.1 จัดหมวดหมู่ด้วย Project Groups
+- กดปุ่ม **จัดการ Group** เพื่อสร้าง, แก้ไข (ชื่อ, คำอธิบาย, สีป้าย Badge) หรือลบ Group (การลบ Group จะไม่ลบโปรเจกต์ข้างใน เพียงแต่ย้ายเป็น `Ungrouped`)
+- ใช้แถบ **Filter Pills** ด้านบนของหน้า `/projects` เพื่อกรองดูโปรเจกต์ตาม Group หรือดูเฉพาะ `Ungrouped` และสามารถย้ายโปรเจกต์เข้า-ออก Group ได้ผ่านปุ่ม **แก้ไข** บนการ์ดโปรเจกต์
+
+### 4.2 นำเข้าหลายโปรเจกต์พร้อมกันจาก Git Provider (`Import from Git`)
+1. สร้าง Credential ประเภท **Git PAT (`git_pat`)** ในหน้า **Credentials Vault** (`/credentials`) ที่มีสิทธิ์อ่านรายการ Repository (`repo` สำหรับ GitHub หรือ `read_api` + `read_repository` สำหรับ GitLab)
+2. กดปุ่ม **Import from Git** ที่หน้า `/projects`
+3. เลือก **Git Provider** (`GitHub` หรือ `GitLab / Self-Hosted GitLab`), ระบุ **Base URL** (กรณีเป็น Self-Hosted เช่น `https://gitlab.company.com`) และเลือก `git_pat` จาก Vault จากนั้นกด **ดึงรายการ Repo**
+4. ติ๊กเลือก Repository ที่ต้องการนำเข้า (รายการที่มีอยู่แล้วจะติดป้าย `Imported`) และเลือกรูปแบบการจัดลง Group:
+   - **Auto-group ตาม Git Org / Namespace อัตโนมัติ** (สร้าง/จับคู่ Group ตาม Org หรือ Subgroup ของ Git ให้เลย)
+   - **ใส่ลง Group ที่มีอยู่แล้ว** หรือ **สร้าง Group ใหม่** หรือ **ไม่จัดกลุ่ม (Ungrouped)**
+5. กด **นำเข้า** ระบบจะสร้างโปรเจกต์พร้อมผูก `Default Branch` และ `Default Credential` (PAT ที่ใช้ดึง) ให้อัตโนมัติ
+
 ---
 
 ## 5. วิธีสั่งสแกน Source Code (`/scans/new`)
