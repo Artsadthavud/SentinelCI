@@ -6,10 +6,16 @@ import {
   api,
   ApiError,
   type CredentialRecord,
+  type ProjectGroupRecord,
   type ProjectRecord,
   type TemplateRecord,
 } from '@/lib/api';
 import { ProjectFormModal } from '@/components/ProjectFormModal';
+import {
+  groupBadgeClass,
+  ProjectGroupManagerModal,
+} from '@/components/ProjectGroupManagerModal';
+import { GitImportModal } from '@/components/GitImportModal';
 
 function statusBadgeClass(status: string): string {
   switch (status.toLowerCase()) {
@@ -33,6 +39,9 @@ function statusBadgeClass(status: string): string {
 
 export default function ProjectsPage() {
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
+  const [groups, setGroups] = useState<ProjectGroupRecord[]>([]);
+  const [ungroupedCount, setUngroupedCount] = useState(0);
+  const [selectedGroupId, setSelectedGroupId] = useState<string>('all');
   const [credentials, setCredentials] = useState<CredentialRecord[]>([]);
   const [templates, setTemplates] = useState<TemplateRecord[]>([]);
   const [search, setSearch] = useState('');
@@ -41,6 +50,8 @@ export default function ProjectsPage() {
   const [unauthorized, setUnauthorized] = useState(false);
 
   const [modalOpen, setModalOpen] = useState(false);
+  const [groupModalOpen, setGroupModalOpen] = useState(false);
+  const [importModalOpen, setImportModalOpen] = useState(false);
   const [editingProject, setEditingProject] = useState<ProjectRecord | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
@@ -49,12 +60,15 @@ export default function ProjectsPage() {
     setError(null);
     setUnauthorized(false);
     try {
-      const [projRes, credRes, tmplRes] = await Promise.all([
+      const [projRes, groupRes, credRes, tmplRes] = await Promise.all([
         api.listProjects(),
+        api.listProjectGroups(),
         api.listCredentials(),
         api.listTemplates(),
       ]);
       setProjects(projRes.projects);
+      setGroups(groupRes.groups);
+      setUngroupedCount(groupRes.ungroupedCount);
       setCredentials(credRes.credentials);
       setTemplates(tmplRes.templates);
     } catch (err) {
@@ -74,11 +88,19 @@ export default function ProjectsPage() {
 
   const filteredProjects = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return projects;
-    return projects.filter(
-      (p) => p.name.toLowerCase().includes(q) || p.repoUrl.toLowerCase().includes(q),
-    );
-  }, [projects, search]);
+    return projects.filter((p) => {
+      if (selectedGroupId === 'ungrouped' && p.groupId) return false;
+      if (selectedGroupId !== 'all' && selectedGroupId !== 'ungrouped' && p.groupId !== selectedGroupId) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        p.name.toLowerCase().includes(q) ||
+        p.repoUrl.toLowerCase().includes(q) ||
+        (p.groupName ?? '').toLowerCase().includes(q)
+      );
+    });
+  }, [projects, search, selectedGroupId]);
 
   async function handleDelete(project: ProjectRecord) {
     if (!window.confirm(`ยืนยันการลบโปรเจกต์ "${project.name}"? (ประวัติการสแกนเดิมจะไม่ถูกลบ)`)) {
@@ -116,6 +138,22 @@ export default function ProjectsPage() {
           </button>
           <button
             type="button"
+            onClick={() => setGroupModalOpen(true)}
+            disabled={unauthorized}
+            className="rounded-md border border-slate-700 bg-surface-800 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-surface-700 disabled:opacity-50"
+          >
+            จัดการ Group
+          </button>
+          <button
+            type="button"
+            onClick={() => setImportModalOpen(true)}
+            disabled={unauthorized}
+            className="rounded-md border border-emerald-500/40 bg-emerald-600/20 px-3.5 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-600/30 disabled:opacity-50"
+          >
+            Import from Git
+          </button>
+          <button
+            type="button"
             onClick={() => {
               setEditingProject(null);
               setModalOpen(true);
@@ -149,18 +187,59 @@ export default function ProjectsPage() {
         </div>
       )}
 
-      {/* Search bar */}
+      {/* Search bar + Group Filter Pills */}
       {!unauthorized && (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="ค้นหาชื่อโปรเจกต์ หรือ Git URL..."
-            className="w-full max-w-md rounded-md border border-slate-700 bg-surface-900 px-3.5 py-2 text-sm text-white placeholder-slate-500 focus:border-cyan-500 focus:outline-none"
-          />
-          <div className="text-xs text-slate-400">
-            ทั้งหมด {filteredProjects.length} โปรเจกต์
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="ค้นหาชื่อโปรเจกต์, Group หรือ Git URL..."
+              className="w-full max-w-md rounded-md border border-slate-700 bg-surface-900 px-3.5 py-2 text-sm text-white placeholder-slate-500 focus:border-cyan-500 focus:outline-none"
+            />
+            <div className="text-xs text-slate-400">
+              แสดง {filteredProjects.length} จาก {projects.length} โปรเจกต์
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 overflow-x-auto pb-1">
+            <button
+              type="button"
+              onClick={() => setSelectedGroupId('all')}
+              className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-medium transition ${
+                selectedGroupId === 'all'
+                  ? 'bg-cyan-600 text-white'
+                  : 'border border-slate-700 bg-surface-900 text-slate-300 hover:bg-surface-800'
+              }`}
+            >
+              ทั้งหมด ({projects.length})
+            </button>
+            {groups.map((g) => (
+              <button
+                key={g.id}
+                type="button"
+                onClick={() => setSelectedGroupId(g.id)}
+                className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-medium transition ${
+                  selectedGroupId === g.id
+                    ? 'bg-cyan-600 text-white'
+                    : `${groupBadgeClass(g.color)} hover:opacity-90`
+                }`}
+              >
+                {g.name} ({g.projectCount ?? 0})
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => setSelectedGroupId('ungrouped')}
+              className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-medium transition ${
+                selectedGroupId === 'ungrouped'
+                  ? 'bg-cyan-600 text-white'
+                  : 'border border-slate-700 bg-surface-900 text-slate-400 hover:bg-surface-800 hover:text-slate-200'
+              }`}
+            >
+              Ungrouped ({ungroupedCount})
+            </button>
           </div>
         </div>
       )}
@@ -190,12 +269,23 @@ export default function ProjectsPage() {
                 <div className="space-y-3">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <Link
-                        href={`/projects/${project.id}`}
-                        className="block truncate text-base font-semibold text-white hover:text-cyan-300"
-                      >
-                        {project.name}
-                      </Link>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Link
+                          href={`/projects/${project.id}`}
+                          className="truncate text-base font-semibold text-white hover:text-cyan-300"
+                        >
+                          {project.name}
+                        </Link>
+                        {project.groupName && (
+                          <span
+                            className={`inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[10px] font-medium ${groupBadgeClass(
+                              project.groupColor,
+                            )}`}
+                          >
+                            {project.groupName}
+                          </span>
+                        )}
+                      </div>
                       <div className="mt-0.5 break-all font-mono text-xs text-slate-400">
                         {project.repoUrl}
                       </div>
@@ -313,8 +403,25 @@ export default function ProjectsPage() {
         editingProject={editingProject}
         credentials={credentials}
         templates={templates}
+        groups={groups}
         onClose={() => setModalOpen(false)}
         onSaved={() => void loadData()}
+      />
+
+      <ProjectGroupManagerModal
+        open={groupModalOpen}
+        groups={groups}
+        onClose={() => setGroupModalOpen(false)}
+        onChanged={() => void loadData()}
+      />
+
+      <GitImportModal
+        open={importModalOpen}
+        credentials={credentials}
+        templates={templates}
+        groups={groups}
+        onClose={() => setImportModalOpen(false)}
+        onImported={() => void loadData()}
       />
     </div>
   );

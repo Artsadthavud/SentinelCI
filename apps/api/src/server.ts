@@ -12,6 +12,7 @@ import { registerScanArtifactRoutes } from './routes/scan-artifacts.js';
 import { registerEngagementReportRoutes } from './routes/engagement-report.js';
 import { registerSettingsRoutes, syncEgressAllowlistFromDb } from './routes/settings.js';
 import { registerProjectRoutes } from './routes/projects.js';
+import { registerProjectGroupRoutes } from './routes/project-groups.js';
 import { registerGitRoutes } from './routes/git.js';
 
 export async function buildServer() {
@@ -45,6 +46,7 @@ export async function buildServer() {
   await registerScanArtifactRoutes(app, db);
   await registerEngagementReportRoutes(app, db, config.masterEncryptionKey);
   await registerProjectRoutes(app, db);
+  await registerProjectGroupRoutes(app, db);
   await registerGitRoutes(app, db, config.masterEncryptionKey);
   await registerSettingsRoutes(app, db, config.egressAllowlistFile);
   await syncEgressAllowlistFromDb(db, config.egressAllowlistFile, app.log);

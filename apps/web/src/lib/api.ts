@@ -118,6 +118,39 @@ export interface ProjectLatestScan {
   createdAt: string;
 }
 
+export type ProjectGroupColor =
+  | 'cyan'
+  | 'emerald'
+  | 'violet'
+  | 'amber'
+  | 'rose'
+  | 'sky'
+  | 'slate';
+
+export interface ProjectGroupRecord {
+  id: string;
+  name: string;
+  description: string | null;
+  color: ProjectGroupColor | string | null;
+  projectCount?: number;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DiscoveredGitRepo {
+  id: string;
+  name: string;
+  fullName: string;
+  namespace: string;
+  cloneUrl: string;
+  webUrl: string;
+  defaultBranch: string;
+  visibility: 'public' | 'private' | 'internal';
+  description: string | null;
+  alreadyImported: boolean;
+}
+
 export interface ProjectRecord {
   id: string;
   name: string;
@@ -125,6 +158,9 @@ export interface ProjectRecord {
   defaultBranch: string;
   defaultTemplateId: string | null;
   defaultCredentialId: string | null;
+  groupId: string | null;
+  groupName?: string | null;
+  groupColor?: string | null;
   defaultTemplateName?: string | null;
   defaultCredentialName?: string | null;
   scanCount?: number;
@@ -538,10 +574,67 @@ export const api = {
     }
     return apiFetch<{ branches: string[] }>(`/api/git/branches?${params.toString()}`);
   },
+  fetchGitProviderRepos(payload: {
+    provider: 'github' | 'gitlab';
+    baseUrl?: string | null;
+    credentialId: string;
+    search?: string;
+    page?: number;
+    perPage?: number;
+  }) {
+    return apiFetch<{
+      repos: DiscoveredGitRepo[];
+      page: number;
+      perPage: number;
+      hasMore: boolean;
+    }>('/api/git/provider-repos', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  // Project Groups
+  listProjectGroups() {
+    return apiFetch<{ groups: ProjectGroupRecord[]; ungroupedCount: number }>(
+      '/api/project-groups',
+    );
+  },
+  createProjectGroup(payload: {
+    name: string;
+    description?: string | null;
+    color?: ProjectGroupColor;
+  }) {
+    return apiFetch<{ group: ProjectGroupRecord }>('/api/project-groups', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  updateProjectGroup(
+    id: string,
+    payload: {
+      name?: string;
+      description?: string | null;
+      color?: ProjectGroupColor;
+    },
+  ) {
+    return apiFetch<{ group: ProjectGroupRecord }>(
+      `/api/project-groups/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+  deleteProjectGroup(id: string) {
+    return apiFetch<void>(`/api/project-groups/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
 
   // Projects
-  listProjects() {
-    return apiFetch<{ projects: ProjectRecord[] }>('/api/projects');
+  listProjects(groupId?: string) {
+    const query = groupId ? `?groupId=${encodeURIComponent(groupId)}` : '';
+    return apiFetch<{ projects: ProjectRecord[] }>(`/api/projects${query}`);
   },
   getProject(id: string) {
     return apiFetch<{ project: ProjectRecord; scans: ScanRecord[] }>(
@@ -554,6 +647,7 @@ export const api = {
     defaultBranch?: string;
     defaultTemplateId?: string | null;
     defaultCredentialId?: string | null;
+    groupId?: string | null;
   }) {
     return apiFetch<{ project: ProjectRecord }>('/api/projects', {
       method: 'POST',
@@ -568,10 +662,34 @@ export const api = {
       defaultBranch?: string;
       defaultTemplateId?: string | null;
       defaultCredentialId?: string | null;
+      groupId?: string | null;
     },
   ) {
     return apiFetch<{ project: ProjectRecord }>(`/api/projects/${encodeURIComponent(id)}`, {
       method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+  bulkImportProjects(payload: {
+    repos: Array<{
+      name?: string;
+      repoUrl: string;
+      defaultBranch?: string;
+      namespace?: string;
+    }>;
+    credentialId?: string | null;
+    defaultTemplateId?: string | null;
+    groupMode: 'none' | 'existing' | 'new' | 'auto_namespace';
+    groupId?: string | null;
+    newGroupName?: string;
+    newGroupColor?: ProjectGroupColor;
+  }) {
+    return apiFetch<{
+      created: ProjectRecord[];
+      skipped: Array<{ repoUrl: string; reason: string }>;
+      createdGroups: ProjectGroupRecord[];
+    }>('/api/projects/bulk-import', {
+      method: 'POST',
       body: JSON.stringify(payload),
     });
   },
