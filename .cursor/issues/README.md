@@ -8,7 +8,7 @@
 ## คิวเปิด (Open)
 | ข้อ | หัวข้อ | ขนาด | สถานะ |
 |---|---|---|---|
-| — | *(ยังไม่มีคิวค้าง)* | — | — |
+| [001](./001-credentials-vault-ux-and-lifecycle.md) | ปรับปรุง Credentials Vault UX, Validation, Rotate และ Lifecycle | M | เปิด |
 
 ## จอดไว้ (Parked)
 | ข้อ | หัวข้อ | เหตุผล |
