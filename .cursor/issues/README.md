@@ -8,7 +8,7 @@
 ## คิวเปิด (Open)
 | ข้อ | หัวข้อ | ขนาด | สถานะ |
 |---|---|---|---|
-| [007](./007-sonarqube-results-to-defectdojo.md) | ส่งผล SonarQube เข้า DefectDojo อัตโนมัติผ่าน Pipeline (จาก `sonarqube-issues.json`) | M | เปิด — รอเลือกแนวทาง (แนะนำ A: Generic Findings Import) |
+| [007](./007-sonarqube-results-to-defectdojo.md) | ส่งผล SonarQube เข้า DefectDojo อัตโนมัติผ่าน Pipeline (จาก `sonarqube-issues.json`) | M | เปิด — เลือกแนวทาง A (Generic Findings Import) แล้ว พร้อมเริ่มทำใน session ใหม่ |
 
 ## จอดไว้ (Parked)
 | ข้อ | หัวข้อ | เหตุผล |

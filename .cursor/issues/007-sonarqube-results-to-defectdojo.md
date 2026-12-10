@@ -1,6 +1,7 @@
 # Issue 007: ส่งผล SonarQube เข้า DefectDojo อัตโนมัติผ่าน Pipeline (จาก `sonarqube-issues.json`)
 
-- **สถานะ:** เปิด (Open) — รอเริ่มทำใน session ที่ `@` ไฟล์นี้
+- **สถานะ:** เปิด (Open) — ตัดสินใจแนวทาง **A** แล้ว พร้อมเริ่มทำใน session ที่ `@` ไฟล์นี้
+- **การตัดสินใจ:** เลือกแนวทาง **A** (Generic Findings Import) · Security Hotspots ใช้ค่าแนะนำ (รวมใน Test เดียวกัน ใส่ field `type` แยก) หากยังไม่มีการเปลี่ยนแปลง
 - **ขนาดงาน:** **M**
 - **คาดการณ์เวลา:** เสร็จภายใน session เดียว + รอ rebuild `worker` / `api` ผ่าน Docker Compose และตรวจผลใน DefectDojo จริง (profile `dev-dojo`)
 - **สิ่งที่อาจทำให้งานยืด:**
@@ -69,8 +70,8 @@
 ---
 
 ## ประเด็นที่ต้องตัดสินใจก่อนเริ่ม (Open Questions)
-1. ยืนยันแนวทาง **A** หรือเลือก **B** (ค่าแนะนำ: A)
-2. รวม **Security Hotspots** เข้า Test เดียวกับ Issues หรือไม่ (ค่าแนะนำ: รวม และใส่ field `type` เพื่อแยกใน DefectDojo ได้)
+1. ~~ยืนยันแนวทาง A หรือ B~~ → **ตัดสินแล้ว: A**
+2. รวม **Security Hotspots** เข้า Test เดียวกับ Issues หรือไม่ → ใช้ค่าแนะนำ (รวม) หากผู้ใช้ไม่ระบุเป็นอย่างอื่น
 3. เวอร์ชัน DefectDojo ที่ใช้ใน `dev-dojo` รองรับ Generic Findings Import และ field ที่จะส่ง — ต้องตรวจด้วย API จริงก่อนเริ่มเขียนโค้ด
 
 ---
