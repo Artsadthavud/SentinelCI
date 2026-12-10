@@ -1,7 +1,7 @@
 # 002 — Projects จัดกลุ่มการสแกนตาม Git URL
 
 **ขนาด:** M (ถ้าเลือกทางเลือก B แบบ UI-only ลดเหลือ S)
-**สถานะ:** เปิด (รอผู้ใช้เลือกแนวทาง)
+**สถานะ:** เปิด — **ตัดสินใจแล้ว: แนวทาง A** (ผู้ใช้ยืนยันและอนุมัติการเปลี่ยน schema แล้ว) รอเปิดแชทใหม่เพื่อ implement
 
 ## ปัญหา
 ตอนนี้หน้า Scan History เป็นรายการ scan แบบ flat ทุกโปรเจกต์รวมกันหมด ทำให้ประวัติของ repo แต่ละตัวปนกัน และผู้ใช้อยากกำหนดว่า "โปรเจกต์นี้ใช้ template ไหน / credential ไหน" ไว้ล่วงหน้า แทนการเลือกใหม่ทุกครั้ง
@@ -34,6 +34,12 @@
 - [ ] `npm test` และ `npm run typecheck` ผ่าน
 - [ ] อัปเดต `apps/web/content/USER_GUIDE.md` ในงานเดียวกัน
 
-## คำถามที่ยังต้องตอบ
-1. เลือกทางเลือก A หรือ B (A ต้องได้รับอนุมัติก่อนเพราะแก้ schema)
-2. Project ต้องมีค่า default template/credential หรือแค่จัดกลุ่มประวัติก็พอ
+## การตัดสินใจ
+- **เลือกแนวทาง A** และอนุมัติการเปลี่ยน schema (`projects` + `scans.project_id`) แล้ว
+- Project เก็บค่า default ของ branch, template และ credential (ไม่ใช่แค่จัดกลุ่ม)
+- URL ต้อง normalize ก่อนบันทึก (เช่น `mimi.git` กับ `mimi` ถือเป็นโปรเจกต์เดียวกัน) และ unique ต่อ user
+- เมื่อ Credential ถูกลบ ให้ตั้ง `set null` และแจ้งให้เลือกใหม่ในหน้า Project ไม่ให้โปรเจกต์พัง
+- Template ยัง override YAML รายครั้งได้ตามเดิม
+
+## ขั้นตอนถัดไป
+เปิดแชทใหม่ แล้วสั่งด้วย `@.cursor/issues/002-project-grouping-by-git-url.md` เพื่อให้ brainstorm/สเปก/implement ตามกติกา (TDD สำหรับ logic ฝั่ง API/DB, ตรวจ 375px และ desktop ใน browser, อัปเดต USER_GUIDE)
