@@ -1,7 +1,7 @@
 # Issue 005: รองรับการสแกนด้วย SonarQube (Profile `dev-sonar` ใน Docker Compose + ปุ่ม Open SonarQube อัตโนมัติ)
 
 - **สถานะ:** เปิด (Open)
-- **ขนาดงาน:** **M** (คาดว่าจะเสร็จภายใน 1–2 sessions + รอ SonarQube Community Edition บูตและทดสอบสแกนจริงผ่าน Docker)
+- **ขนาดงาน:** **M** → เพิ่มขอบเขต Export รายงานผ่าน API แล้ว อาจยืดเป็น **M–L** (คาดว่า 2 sessions + รอ SonarQube Community Edition บูตและทดสอบสแกนจริงผ่าน Docker)
 - **สิ่งที่อาจทำให้งานยืด:**
   - การบูต SonarQube Community Edition (`sonarqube:lts-community` ต้องใช้ RAM ~2 GB และเวลาเริ่มต้นครั้งแรก ~1–2 นาที)
   - การออกแบบเส้นทางเครือข่ายจาก Job Container (`scanner_internal`) ไปยัง `sonarqube:9000` ให้ปลอดภัย โดยไม่เปิดช่องให้ Job Container ยิงเข้า IP ภายในอื่น (ยังคงกฎบล็อก RFC1918 และ cloud metadata ใน `egress-proxy` ครบถ้วน)
@@ -33,6 +33,19 @@
 - พิจารณาเพิ่ม `sonarsource/sonar-scanner-cli:*` ใน default Image Allowlist (หรือระบุขั้นตอนเพิ่มในหน้า `/settings` อย่างชัดเจน)
 - เตรียมตัวอย่าง Job `sonarqube-scan` ที่ใช้ `entrypoint: [""]` และชี้ `SONAR_USER_HOME=/workspace/.sonar` (ลบทิ้งตอนจบเพื่อไม่ให้เต็ม `/tmp` และไม่หลุดเป็น artifact)
 
+### 3.1 Export รายงานผ่าน REST API (SonarQube Community ไม่มี Export ใน UI)
+- เพิ่ม Job `sonarqube-export` (Stage หลัง `sonarqube-scan`) ที่ใช้ `sonarsource/sonar-scanner-cli` หรือ image ที่มี `curl` + `python3`
+- อ่าน `.scannerwork/report-task.txt` เพื่อเอา `ceTaskId` แล้วรอจนสถานะเป็น `SUCCESS` ผ่าน `GET /api/ce/task?id=<ceTaskId>` (มี timeout)
+- ดึงข้อมูลด้วย `SONAR_TOKEN` (Header `Authorization: Bearer ...`):
+  - `GET /api/issues/search?componentKeys=<projectKey>` (ทุกหน้า โดยใช้ `p` / `ps`)
+  - `GET /api/hotspots/search?projectKey=<projectKey>`
+  - `GET /api/measures/component?component=<projectKey>&metricKeys=...`
+  - `GET /api/qualitygates/project_status?projectKey=<projectKey>`
+- บันทึกเป็น Artifact: `sonarqube-issues.json`, `sonarqube-report.html` (ตาราง Summary + Quality Gate + Issues ที่ escape HTML แล้ว)
+- **ความปลอดภัย:** ห้ามพิมพ์ `SONAR_TOKEN` ลง Log หรือไฟล์ Artifact (ต้องผ่าน `[MASKED]` ตามกฎ Secret Handling)
+- เพิ่ม parser สำหรับ `sonarqube-issues.json` ใน `packages/report-summary` (TDD) เพื่อให้ตัวเลข Severity ขึ้นใน Read-only Report Summary ด้วย
+- เพิ่ม `sonarqube-report.html` / `sonarqube-issues.json` ลงในตัวอย่าง Template ใน USER_GUIDE
+
 ### 4. เอกสารคู่มือ
 - อัปเดต `apps/web/content/USER_GUIDE.md` อธิบายวิธีเปิด `dev-sonar`, การสร้าง `SONAR_TOKEN`, การเพิ่ม Job `sonarqube-scan` ใน `.gitlab-ci.yml`, และการกดปุ่ม **Open SonarQube** ในหน้า `/scans/[id]`
 
@@ -44,4 +57,6 @@
 - [ ] เมื่อสแกนสำเร็จ `scans.sonarqubeUrl` ถูกบันทึกอัตโนมัติ และหน้า `/scans/[id]` แสดงปุ่ม **Open SonarQube** ที่กดเปิดหน้าโปรเจกต์บน SonarQube ได้จริง
 - [ ] กฎความปลอดภัยของ `egress-proxy` (`rfc1918`, `cloud_metadata`) และ Job Container (`ReadonlyRootfs`, `CapDrop: ALL`, `no-new-privileges`) ยังคงอยู่ครบ
 - [ ] `npm test` และ `npm run typecheck` ผ่าน 0 errors, rebuild Docker และทดสอบจริงบน browser
+- [ ] Job `sonarqube-export` ดึง issues / hotspots / quality gate ผ่าน REST API และบันทึกเป็น Artifact (`.json` + `.html`) โดยไม่มี `SONAR_TOKEN` หลุดใน Log หรือไฟล์
+- [ ] รายงาน SonarQube (`sonarqube-issues.json`) แสดงตัวเลขใน Read-only Report Summary ได้
 - [ ] อัปเดต `apps/web/content/USER_GUIDE.md` เรียบร้อย
