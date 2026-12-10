@@ -7,6 +7,7 @@ import {
   api,
   ApiError,
   createScanLogEventSource,
+  fetchEngagementReportBlob,
   fetchScanArtifactBlob,
   type ScanArtifactRecord,
   type ScanFindingRecord,
@@ -106,6 +107,7 @@ export default function ScanDetailPage() {
 
   const [cancelling, setCancelling] = useState(false);
   const [retryingDojo, setRetryingDojo] = useState(false);
+  const [downloadingReport, setDownloadingReport] = useState<'html' | 'pdf' | null>(null);
 
   // Artifacts
   const [artifacts, setArtifacts] = useState<ScanArtifactRecord[]>([]);
@@ -374,6 +376,26 @@ export default function ScanDetailPage() {
     }
   }
 
+  async function handleDownloadEngagementReport(format: 'html' | 'pdf') {
+    if (!scan) return;
+    setDownloadingReport(format);
+    setActionMessage(null);
+    setError(null);
+    try {
+      const { blob, filename } = await fetchEngagementReportBlob(scan.id, format, true);
+      triggerBlobDownload(blob, filename);
+      setActionMessage(`Downloaded Engagement ${format.toUpperCase()} report (${filename}).`);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : `Failed to download ${format.toUpperCase()} engagement report`,
+      );
+    } finally {
+      setDownloadingReport(null);
+    }
+  }
+
   async function handleDownloadArtifact(item: ScanArtifactRecord) {
     if (!scanId) return;
     setArtifactBusyPath(item.path);
@@ -458,14 +480,32 @@ export default function ScanDetailPage() {
         {/* Action Buttons */}
         <div className="flex flex-wrap items-center gap-2.5">
           {scan?.defectdojoEngagementUrl && (
-            <a
-              href={scan.defectdojoEngagementUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="rounded-md bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-500"
-            >
-              Open DefectDojo &nearr;
-            </a>
+            <>
+              <a
+                href={scan.defectdojoEngagementUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded-md bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-500"
+              >
+                Open DefectDojo &nearr;
+              </a>
+              <button
+                type="button"
+                disabled={downloadingReport !== null}
+                onClick={() => void handleDownloadEngagementReport('html')}
+                className="rounded-md border border-indigo-500/40 bg-indigo-500/15 px-3 py-2 text-xs font-semibold text-indigo-200 hover:bg-indigo-500/25 disabled:opacity-50"
+              >
+                {downloadingReport === 'html' ? 'Generating HTML...' : 'Report HTML'}
+              </button>
+              <button
+                type="button"
+                disabled={downloadingReport !== null}
+                onClick={() => void handleDownloadEngagementReport('pdf')}
+                className="rounded-md border border-indigo-500/40 bg-indigo-500/15 px-3 py-2 text-xs font-semibold text-indigo-200 hover:bg-indigo-500/25 disabled:opacity-50"
+              >
+                {downloadingReport === 'pdf' ? 'Generating PDF...' : 'Report PDF'}
+              </button>
+            </>
           )}
 
           {scan?.sonarqubeUrl && (

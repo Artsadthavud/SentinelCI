@@ -306,6 +306,45 @@ export async function fetchScanArtifactBlob(
   return response.blob();
 }
 
+export async function fetchEngagementReportBlob(
+  scanId: string,
+  format: 'html' | 'pdf',
+  activeOnly = true,
+): Promise<{ blob: Blob; filename: string }> {
+  const token = getAuthToken();
+  const url = new URL(
+    `${API_BASE_URL}/api/scans/${encodeURIComponent(scanId)}/engagement-report`,
+  );
+  url.searchParams.set('format', format);
+  url.searchParams.set('activeOnly', activeOnly ? 'true' : 'false');
+
+  const headers = new Headers();
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+
+  const response = await fetch(url.toString(), { headers });
+  if (!response.ok) {
+    const text = await response.text().catch(() => '');
+    let message = `Request failed with status ${response.status}`;
+    try {
+      const parsed = JSON.parse(text) as { error?: string };
+      if (parsed.error) {
+        message = parsed.error;
+      }
+    } catch {
+      // Non-JSON error body: keep the generic message
+    }
+    throw new ApiError(message, response.status);
+  }
+
+  const disposition = response.headers.get('Content-Disposition') ?? '';
+  const match = disposition.match(/filename="([^"]+)"/i);
+  const filename = match?.[1] ?? `engagement-report-${scanId}.${format}`;
+  const blob = await response.blob();
+  return { blob, filename };
+}
+
 export function createScanLogEventSource(scanId: string): EventSource {
   const token = getAuthToken();
   const url = new URL(`${API_BASE_URL}/api/scans/${encodeURIComponent(scanId)}/logs/stream`);

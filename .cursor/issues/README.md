@@ -8,7 +8,7 @@
 ## คิวเปิด (Open)
 | ข้อ | หัวข้อ | ขนาด | สถานะ |
 |---|---|---|---|
-| [008](./008-engagement-report-export.md) | ดาวน์โหลดรายงานระดับ Engagement หลายรูปแบบ (CSV / Excel / HTML / PDF / JSON) จาก SentinelCI | M | เปิด — พร้อมออกแบบและเริ่มทำใน session ใหม่ |
+| [008](./008-engagement-report-export.md) | ดาวน์โหลดรายงานระดับ Engagement หลายรูปแบบ (CSV / Excel / HTML / PDF / JSON) จาก SentinelCI | M | เปิด — เฟสแรก HTML + PDF เสร็จแล้ว เหลือ CSV / Excel / JSON |
 | [009](./009-project-groups-and-git-repo-import.md) | Project Groups และนำเข้า Repository จาก Git Provider ด้วย Personal Access Token | L | เปิด — พร้อมออกแบบและเริ่มทำใน session ใหม่ |
 
 ## จอดไว้ (Parked)

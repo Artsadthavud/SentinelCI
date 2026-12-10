@@ -1,6 +1,12 @@
 # Issue 008: ดาวน์โหลดรายงานระดับ Engagement หลายรูปแบบ (CSV / Excel / HTML / PDF / JSON) จาก SentinelCI
 
-- **สถานะ:** เปิด (Open)
+- **สถานะ:** เปิด (Open) — เฟสแรก **HTML + PDF เสร็จแล้ว** (ดูหัวข้อความคืบหน้า) รูปแบบ CSV / Excel / JSON ยังเหลือ
+- **ความคืบหน้า:**
+  - [x] Backend: `GET /api/scans/:id/engagement-report?format=html|pdf&activeOnly=true|false` (`apps/api/src/routes/engagement-report.ts`) + service `apps/api/src/services/engagement-report.ts` (ดึง Engagement/Tests/Findings จาก DefectDojo API v2 พร้อม pagination, escape HTML, PDF ด้วย `pdfkit`)
+  - [x] UI: ปุ่ม **Report HTML** / **Report PDF** บน `/scans/[id]` (แสดงเมื่อมี `defectdojoEngagementUrl`)
+  - [x] Unit Tests (`engagement-report.test.ts`) + คู่มือ `/guide` หัวข้อ 5.4
+  - [ ] CSV / Excel (`.xlsx`) / JSON (ยังไม่ทำ)
+  - [ ] ทดสอบ E2E กับ DefectDojo จริง (ยังไม่ได้เชื่อม Engagement จริงในการตรวจ) และตรวจ layout ~375px
 - **ขนาดงาน:** **M**
 - **คาดการณ์เวลา:** 1–2 sessions (ขึ้นอยู่กับรูปแบบ PDF ว่าจะใช้ server-side generator หรือ standalone HTML + print-to-PDF และต้องทดสอบกับ DefectDojo จริง)
 - **สิ่งที่อาจทำให้งานยืด:**

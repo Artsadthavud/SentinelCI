@@ -108,6 +108,7 @@
   - **ชื่อซ้ำกับโปรเจกต์อื่น:** หากมีโปรเจกต์อื่นที่ชื่อเหมือนกันแต่คนละ Repository ระบบจะต่อท้ายชื่อด้วย Repo เช่น `mimi (github.com/tichakon/mimi)` เพื่อไม่ให้รวมผลเข้า Product เดียวกัน (โปรเจกต์ที่ไม่ซ้ำยังใช้ชื่อเดิม) หมายเหตุ: ถ้าชื่อเริ่มซ้ำทีหลัง โปรเจกต์เดิมจะเปลี่ยนไปใช้ Product ชื่อใหม่ และผลสแกนรอบถัด ๆ ไปจะเข้า Product นั้นแทน และอัปเดตผลด้วย `/api/v2/reimport-scan/` แยก Test ตามเครื่องมือ (Semgrep, Trivy, Gitleaks) เพื่อไม่ให้ Engagement บวมและปิดช่องโหว่ที่แก้แล้วให้อัตโนมัติ
   - **รัน DefectDojo บนเครื่องเดียวสำหรับทดสอบ:** เปิดด้วย `docker compose --profile dev-dojo up -d` แล้วเข้าที่ `http://localhost:8081/login` (บัญชีเริ่มต้น `admin` / `admin1234!`) และกรอก DefectDojo URL ในหน้า Settings เป็น `http://defectdojo-nginx:8080` (ลิงก์ปุ่มบนหน้าเว็บจะชี้มาที่ `http://localhost:8081` ให้อัตโนมัติผ่าน `DEFECTDOJO_PUBLIC_URL`)
 - หากส่งขึ้น DefectDojo ไม่สำเร็จชั่วคราว สามารถกดปุ่ม **Retry DefectDojo Sync** ได้โดยไม่ต้องสแกนใหม่
+- **ดาวน์โหลดรายงานระดับ Engagement (HTML / PDF):** เมื่อผลสแกนถูกเชื่อมกับ Engagement บน DefectDojo แล้ว สามารถกดปุ่ม **Report HTML** หรือ **Report PDF** ข้างปุ่ม **Open DefectDojo** บนหน้า `/scans/[id]` เพื่อดึงสรุป Executive Summary และรายการ Active Findings ทั้งหมดของ Branch นั้นมาเป็นไฟล์ดาวน์โหลดได้ทันที (ผ่าน `GET /api/scans/:id/engagement-report?format=html|pdf`)
 - หาก Pipeline มี Job ของ **SonarQube** จะมีลิงก์ **Open in SonarQube** ให้กดเปิดดูผลบน SonarQube Server ได้จากหน้าเดียวกัน
 
 ---
