@@ -1,3 +1,5 @@
+import { resolveVaultMasterKey } from '@scanner/db';
+
 export interface AppConfig {
   port: number;
   host: string;
@@ -7,9 +9,6 @@ export interface AppConfig {
   masterEncryptionKey: string;
   corsOrigin: string;
 }
-
-const DEFAULT_DEV_ENCRYPTION_KEY =
-  '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 
 export function loadConfig(): AppConfig {
   const port = Number(process.env.PORT ?? 4000);
@@ -25,10 +24,7 @@ export function loadConfig(): AppConfig {
       'postgres://scanner:scanner@localhost:5432/scanner',
     redisUrl: process.env.REDIS_URL ?? 'redis://localhost:6379',
     jwtSecret: process.env.JWT_SECRET ?? 'dev-jwt-secret-change-in-production',
-    masterEncryptionKey:
-      process.env.VAULT_MASTER_KEY ??
-      process.env.MASTER_ENCRYPTION_KEY ??
-      DEFAULT_DEV_ENCRYPTION_KEY,
+    masterEncryptionKey: resolveVaultMasterKey(process.env),
     corsOrigin: process.env.CORS_ORIGIN ?? '*',
   };
 }

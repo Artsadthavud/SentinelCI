@@ -140,6 +140,10 @@ async function loadResolvedSecrets(
     try {
       plaintext = decryptSecret(row.encryptedPayload, vaultMasterKey);
     } catch {
+      // Never log the secret value. Name is enough for the admin to re-save the credential.
+      console.warn(
+        `[worker] Credential "${row.name}" (${row.type}) could not be decrypted with VAULT_MASTER_KEY. Re-save (rotate) it in /settings.`,
+      );
       continue;
     }
 

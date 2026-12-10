@@ -1,5 +1,6 @@
 export * from './schema.js';
 export { encryptSecret, decryptSecret } from './crypto.js';
+export { resolveVaultMasterKey, DEFAULT_DEV_VAULT_KEY } from './vault-key.js';
 export {
   normalizeCredentialPayload,
   parseGitPatPayload,

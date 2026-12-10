@@ -1,4 +1,5 @@
 import { resolve } from 'node:path';
+import { resolveVaultMasterKey } from '@scanner/db';
 
 export interface WorkerConfig {
   databaseUrl: string;
@@ -9,9 +10,6 @@ export interface WorkerConfig {
   artifactsDir: string;
   workerConcurrency: number;
 }
-
-const DEFAULT_DEV_VAULT_KEY =
-  '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 
 export function loadConfig(): WorkerConfig {
   const rawConcurrency = process.env.WORKER_CONCURRENCY ?? '2';
@@ -27,10 +25,7 @@ export function loadConfig(): WorkerConfig {
     redisUrl: process.env.REDIS_URL ?? 'redis://localhost:6379',
     dockerProxyHost: process.env.DOCKER_PROXY_HOST ?? 'http://127.0.0.1:2375',
     egressProxyUrl: process.env.EGRESS_PROXY_URL ?? 'http://egress-proxy:3128',
-    vaultMasterKey:
-      process.env.VAULT_MASTER_KEY ??
-      process.env.MASTER_ENCRYPTION_KEY ??
-      DEFAULT_DEV_VAULT_KEY,
+    vaultMasterKey: resolveVaultMasterKey(process.env),
     artifactsDir: resolve(
       process.env.ARTIFACTS_DIR ?? resolve(process.cwd(), 'artifacts'),
     ),
