@@ -5,6 +5,9 @@ import type { Redis } from 'ioredis';
 const MAX_LOG_BYTES = 10 * 1024 * 1024; // 10 MB
 const TRUNCATION_NOTICE = '\n[LOG TRUNCATED AT 10MB]\n';
 const SCAN_LABEL_KEY = 'scanner.scan-id';
+// After a job timeout, wait this long for Docker to report the container exit
+// before finalizing the job anyway.
+const TIMEOUT_KILL_GRACE_MS = 15_000;
 
 export interface RunJobContainerOptions {
   docker?: Docker;
@@ -277,8 +280,17 @@ export async function runJobContainer(
 
     await container.start();
 
+    // Resolves once the container is known to have exited. On timeout, a grace
+    // timer forces completion so a hung Docker `wait` call (observed behind the
+    // socket proxy) cannot leave the job stuck in `running` forever.
+    let forceFinish: () => void = () => undefined;
+    const forcedExit = new Promise<{ StatusCode?: number }>((resolve) => {
+      forceFinish = () => resolve({});
+    });
+
     timeoutHandle = setTimeout(() => {
       timedOut = true;
+      setTimeout(forceFinish, TIMEOUT_KILL_GRACE_MS);
       void (async () => {
         try {
           await container.stop({ t: 5 });
@@ -292,7 +304,9 @@ export async function runJobContainer(
       })();
     }, timeoutSec * 1000);
 
-    const waitResult = (await container.wait()) as { StatusCode?: number };
+    const waitPromise = container.wait() as Promise<{ StatusCode?: number }>;
+    waitPromise.catch(() => undefined);
+    const waitResult = await Promise.race([waitPromise, forcedExit]);
     const exitCode = timedOut ? 124 : (waitResult.StatusCode ?? 1);
 
     // Give demuxed streams a brief tick to flush trailing output
