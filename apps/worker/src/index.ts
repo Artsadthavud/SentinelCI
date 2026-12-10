@@ -6,8 +6,7 @@ import {
   rm,
   writeFile,
 } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import { Worker, type Job } from 'bullmq';
 import { eq } from 'drizzle-orm';
 import { Redis } from 'ioredis';
@@ -361,7 +360,11 @@ async function handleRunScan(
     );
     secretsToMask = resolvedSecrets.secretsToMask;
 
-    workspaceDir = await mkdtemp(join(tmpdir(), `scanner-ws-${scanId.slice(0, 8)}-`));
+    await mkdir(config.workspacesDir, { recursive: true });
+    workspaceDir = await mkdtemp(
+      join(config.workspacesDir, `scanner-ws-${scanId.slice(0, 8)}-`),
+    );
+    const workspaceSubpath = basename(workspaceDir);
 
     await publishEvent(redisPub, scanId, {
       type: 'log',
@@ -509,6 +512,8 @@ async function handleRunScan(
         image: parsedJob.image.name,
         entrypoint: parsedJob.image.entrypoint,
         workspaceDir,
+        workspaceVolumeName: config.workspaceVolumeName,
+        workspaceSubpath,
         beforeScript: parsedJob.beforeScript,
         script: parsedJob.script,
         afterScript: parsedJob.afterScript,

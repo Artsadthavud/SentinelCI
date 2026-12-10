@@ -1,3 +1,4 @@
+import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { resolveVaultMasterKey } from '@scanner/db';
 
@@ -9,6 +10,8 @@ export interface WorkerConfig {
   jobNetworkName: string;
   vaultMasterKey: string;
   artifactsDir: string;
+  workspacesDir: string;
+  workspaceVolumeName?: string;
   workerConcurrency: number;
 }
 
@@ -31,6 +34,8 @@ export function loadConfig(): WorkerConfig {
     artifactsDir: resolve(
       process.env.ARTIFACTS_DIR ?? resolve(process.cwd(), 'artifacts'),
     ),
+    workspacesDir: resolve(process.env.WORKSPACES_DIR ?? tmpdir()),
+    workspaceVolumeName: process.env.WORKSPACE_VOLUME_NAME?.trim() || undefined,
     workerConcurrency,
   };
 }

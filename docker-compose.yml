@@ -111,9 +111,12 @@ services:
       JOB_NETWORK_NAME: ${JOB_NETWORK_NAME:-security_scanner_internal}
       VAULT_MASTER_KEY: ${VAULT_MASTER_KEY:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}
       ARTIFACTS_DIR: /app/artifacts
+      WORKSPACES_DIR: /app/workspaces
+      WORKSPACE_VOLUME_NAME: ${WORKSPACE_VOLUME_NAME:-security_scanner_workspaces}
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
     volumes:
       - scanner_artifacts:/app/artifacts
+      - scanner_workspaces:/app/workspaces
     networks:
       - scanner_internal
       - scanner_egress
@@ -153,6 +156,7 @@ services:
 volumes:
   postgres_data:
   scanner_artifacts:
+  scanner_workspaces:
 
 networks:
   scanner_internal:

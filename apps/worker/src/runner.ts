@@ -16,6 +16,8 @@ export interface RunJobContainerOptions {
   image: string;
   entrypoint?: string[];
   workspaceDir: string;
+  workspaceVolumeName?: string;
+  workspaceSubpath?: string;
   beforeScript?: string[];
   script: string[];
   afterScript?: string[];
@@ -156,6 +158,30 @@ export async function runJobContainer(
     options.afterScript ?? [],
   );
 
+  // When worker runs inside Docker (DooD), bind-mounting a path inside the worker container
+  // points the Docker daemon at an empty host path. Mount the shared named volume with an
+  // isolated per-scan Subpath instead so both worker and job containers see the same files.
+  const useVolumeSubpath = Boolean(
+    options.workspaceVolumeName && options.workspaceSubpath,
+  );
+  const workspaceHostConfig = useVolumeSubpath
+    ? {
+        Mounts: [
+          {
+            Type: 'volume' as const,
+            Source: options.workspaceVolumeName!,
+            Target: '/workspace',
+            ReadOnly: false,
+            VolumeOptions: {
+              Subpath: options.workspaceSubpath!,
+            },
+          } as Docker.MountSettings,
+        ],
+      }
+    : {
+        Binds: [`${options.workspaceDir}:/workspace:rw`],
+      };
+
   const container = await docker.createContainer({
     Image: options.image,
     ...(options.entrypoint ? { Entrypoint: options.entrypoint } : {}),
@@ -172,7 +198,7 @@ export async function runJobContainer(
       'scanner.created-at': String(Date.now()),
     },
     HostConfig: {
-      Binds: [`${options.workspaceDir}:/workspace:rw`],
+      ...workspaceHostConfig,
       Privileged: false,
       CapDrop: ['ALL'],
       SecurityOpt: ['no-new-privileges:true'],
