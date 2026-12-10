@@ -1,0 +1,227 @@
+import type { FastifyInstance } from 'fastify';
+import { desc, eq } from 'drizzle-orm';
+import { z } from 'zod';
+import { scanFindings, scanJobs, scans, type Database } from '@scanner/db';
+import { authenticate } from './auth.js';
+import { validateGitUrl } from '../services/git-sync.js';
+import type { QueueService } from '../services/queue.js';
+
+const createScanSchema = z.object({
+  repoUrl: z.string().min(1),
+  branch: z.string().min(1).max(120).default('main'),
+  templateId: z.string().uuid().optional().nullable(),
+});
+
+const idParamSchema = z.object({
+  id: z.string().uuid(),
+});
+
+export async function registerScanRoutes(
+  app: FastifyInstance,
+  db: Database,
+  queueService: QueueService,
+): Promise<void> {
+  app.post(
+    '/api/scans',
+    { preHandler: authenticate },
+    async (request, reply) => {
+      const parsed = createScanSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply
+          .code(400)
+          .send({ error: 'Invalid input', details: parsed.error.flatten() });
+      }
+
+      let safeRepoUrl: string;
+      try {
+        safeRepoUrl = validateGitUrl(parsed.data.repoUrl);
+      } catch (err) {
+        return reply.code(400).send({
+          error: err instanceof Error ? err.message : 'Invalid Git URL',
+        });
+      }
+
+      const [created] = await db
+        .insert(scans)
+        .values({
+          repoUrl: safeRepoUrl,
+          branch: parsed.data.branch.trim(),
+          templateId: parsed.data.templateId ?? null,
+          status: 'queued',
+          createdBy: request.user.id,
+        })
+        .returning();
+
+      await queueService.enqueueScan(created.id);
+
+      return reply.code(201).send({ scan: created });
+    },
+  );
+
+  app.get(
+    '/api/scans',
+    { preHandler: authenticate },
+    async (_request, reply) => {
+      const rows = await db
+        .select()
+        .from(scans)
+        .orderBy(desc(scans.createdAt))
+        .limit(100);
+      return reply.send({ scans: rows });
+    },
+  );
+
+  app.get(
+    '/api/scans/:id',
+    { preHandler: authenticate },
+    async (request, reply) => {
+      const params = idParamSchema.safeParse(request.params);
+      if (!params.success) {
+        return reply.code(400).send({ error: 'Invalid scan ID' });
+      }
+
+      const [scan] = await db
+        .select()
+        .from(scans)
+        .where(eq(scans.id, params.data.id))
+        .limit(1);
+
+      if (!scan) {
+        return reply.code(404).send({ error: 'Scan not found' });
+      }
+
+      const [jobs, findings] = await Promise.all([
+        db.select().from(scanJobs).where(eq(scanJobs.scanId, scan.id)),
+        db.select().from(scanFindings).where(eq(scanFindings.scanId, scan.id)),
+      ]);
+
+      return reply.send({ scan, jobs, findings });
+    },
+  );
+
+  app.post(
+    '/api/scans/:id/cancel',
+    { preHandler: authenticate },
+    async (request, reply) => {
+      const params = idParamSchema.safeParse(request.params);
+      if (!params.success) {
+        return reply.code(400).send({ error: 'Invalid scan ID' });
+      }
+
+      const [scan] = await db
+        .select()
+        .from(scans)
+        .where(eq(scans.id, params.data.id))
+        .limit(1);
+
+      if (!scan) {
+        return reply.code(404).send({ error: 'Scan not found' });
+      }
+
+      if (scan.status === 'completed' || scan.status === 'cancelled') {
+        return reply.code(409).send({
+          error: `Scan cannot be cancelled from status '${scan.status}'`,
+        });
+      }
+
+      const [updated] = await db
+        .update(scans)
+        .set({
+          status: 'cancelled',
+          finishedAt: new Date(),
+        })
+        .where(eq(scans.id, scan.id))
+        .returning();
+
+      await queueService.cancelScanJob(scan.id);
+
+      return reply.send({ scan: updated });
+    },
+  );
+
+  app.post(
+    '/api/scans/:id/retry-dojo',
+    { preHandler: authenticate },
+    async (request, reply) => {
+      const params = idParamSchema.safeParse(request.params);
+      if (!params.success) {
+        return reply.code(400).send({ error: 'Invalid scan ID' });
+      }
+
+      const [scan] = await db
+        .select()
+        .from(scans)
+        .where(eq(scans.id, params.data.id))
+        .limit(1);
+
+      if (!scan) {
+        return reply.code(404).send({ error: 'Scan not found' });
+      }
+
+      await queueService.enqueueRetryDojo(scan.id);
+
+      return reply.code(202).send({ queued: true, scanId: scan.id });
+    },
+  );
+
+  app.get(
+    '/api/scans/:id/logs/stream',
+    { preHandler: authenticate },
+    async (request, reply) => {
+      const params = idParamSchema.safeParse(request.params);
+      if (!params.success) {
+        return reply.code(400).send({ error: 'Invalid scan ID' });
+      }
+
+      const [scan] = await db
+        .select({ id: scans.id, status: scans.status })
+        .from(scans)
+        .where(eq(scans.id, params.data.id))
+        .limit(1);
+
+      if (!scan) {
+        return reply.code(404).send({ error: 'Scan not found' });
+      }
+
+      reply.hijack();
+      reply.raw.writeHead(200, {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+      });
+
+      reply.raw.write(
+        `event: connected\ndata: ${JSON.stringify({ scanId: scan.id, status: scan.status })}\n\n`,
+      );
+
+      const unsubscribe = await queueService.subscribeScanLogs(
+        scan.id,
+        (message) => {
+          reply.raw.write(`data: ${message}\n\n`);
+        },
+      );
+
+      const heartbeat = setInterval(() => {
+        reply.raw.write(': heartbeat\n\n');
+      }, 15_000);
+
+      let cleanedUp = false;
+      const cleanup = async () => {
+        if (cleanedUp) {
+          return;
+        }
+        cleanedUp = true;
+        clearInterval(heartbeat);
+        await unsubscribe();
+        if (!reply.raw.writableEnded) {
+          reply.raw.end();
+        }
+      };
+
+      request.raw.on('close', () => {
+        void cleanup();
+      });
+    },
+  );
+}
