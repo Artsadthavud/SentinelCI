@@ -1,0 +1,47 @@
+# Issue 005: รองรับการสแกนด้วย SonarQube (Profile `dev-sonar` ใน Docker Compose + ปุ่ม Open SonarQube อัตโนมัติ)
+
+- **สถานะ:** เปิด (Open)
+- **ขนาดงาน:** **M** (คาดว่าจะเสร็จภายใน 1–2 sessions + รอ SonarQube Community Edition บูตและทดสอบสแกนจริงผ่าน Docker)
+- **สิ่งที่อาจทำให้งานยืด:**
+  - การบูต SonarQube Community Edition (`sonarqube:lts-community` ต้องใช้ RAM ~2 GB และเวลาเริ่มต้นครั้งแรก ~1–2 นาที)
+  - การออกแบบเส้นทางเครือข่ายจาก Job Container (`scanner_internal`) ไปยัง `sonarqube:9000` ให้ปลอดภัย โดยไม่เปิดช่องให้ Job Container ยิงเข้า IP ภายในอื่น (ยังคงกฎบล็อก RFC1918 และ cloud metadata ใน `egress-proxy` ครบถ้วน)
+  - การตั้งค่า cache directory ของ `sonar-scanner` (`.sonar/cache`) ไม่ให้เต็ม `/tmp` tmpfs (เหมือนเคส Trivy)
+
+---
+
+## บริบทและปัญหา (Context)
+- ปัจจุบัน SentinelCI มีช่อง `scans.sonarqubeUrl` ใน DB, Preset **SonarQube Token** ใน Credentials Vault (`/settings`), และปุ่ม **Open SonarQube** ในหน้า `/scans/[id]` รอไว้แล้ว
+- แต่ยังขาด 3 ส่วนที่ทำให้ใช้งาน SonarQube Scan ได้ครบวงจรบนเครื่องเดียว:
+  1. ยังไม่มี Docker Compose profile (`dev-sonar`) สำหรับรัน SonarQube Community Edition ทดสอบบนเครื่องเดียว (เหมือน `dev-dojo`)
+  2. Job Container (`sonarsource/sonar-scanner-cli`) คุยกับ `http://sonarqube:9000` ยังไม่ได้สะดวก (ติด `NO_PROXY` / network isolation / Image Allowlist default)
+  3. ฝั่ง `worker` ยังไม่ได้ดึง URL หน้า Dashboard ของ SonarQube จาก log ของ `sonar-scanner` (`ANALYSIS SUCCESSFUL, you can find the results at: ...`) มาบันทึกใน `scans.sonarqubeUrl` เพื่อเปิดปุ่ม **Open SonarQube** อัตโนมัติ
+
+---
+
+## ขอบเขตงาน (Scope)
+
+### 1. Docker Compose Profile `dev-sonar` (`docker-compose.yml`)
+- เพิ่ม service `sonarqube` (เช่น `sonarqube:lts-community`) ภายใต้ `profiles: ["dev-sonar"]` พร้อม database/volume แยก (`sonarqube_data`, `sonarqube_extensions`, `sonarqube_logs`) และเปิดพอร์ตฝั่ง Host (เช่น `9000:9000`)
+- ต่อ `sonarqube` เข้า network `scanner_internal` เพื่อให้ Job Container เชื่อมถึง `http://sonarqube:9000` ได้โดยตรงผ่าน `NO_PROXY` โดย **ไม่ลดความปลอดภัยของ `egress-proxy`** (ไม่เปิด RFC1918 ใน Squid)
+
+### 2. Worker Integration (`apps/worker/src/runner.ts`, `apps/worker/src/index.ts`)
+- เพิ่ม `sonarqube` ใน `NO_PROXY` / `no_proxy` ของ Job Container (เฉพาะ hostname `sonarqube` ที่อยู่บน `scanner_internal`)
+- เพิ่มตัว parser ดึงลิงก์ผลสแกน SonarQube จาก log ของ Job (เช่น `ANALYSIS SUCCESSFUL, you can find the results at: <url>` หรือ `More about the report processing at ...`) พร้อมแปลง internal host (`http://sonarqube:9000/...`) เป็น public URL (ผ่าน env `SONARQUBE_PUBLIC_URL`, default `http://localhost:9000`) แล้วบันทึกใน `scans.sonarqubeUrl`
+- เขียน Unit tests (TDD) สำหรับ parser ดึง SonarQube URL + URL rewriting (รองรับทั้ง SonarCloud และ local SonarQube และกัน URL scheme อันตราย เช่น `javascript:`)
+
+### 3. Template ตัวอย่าง & Policy Default
+- พิจารณาเพิ่ม `sonarsource/sonar-scanner-cli:*` ใน default Image Allowlist (หรือระบุขั้นตอนเพิ่มในหน้า `/settings` อย่างชัดเจน)
+- เตรียมตัวอย่าง Job `sonarqube-scan` ที่ใช้ `entrypoint: [""]` และชี้ `SONAR_USER_HOME=/workspace/.sonar` (ลบทิ้งตอนจบเพื่อไม่ให้เต็ม `/tmp` และไม่หลุดเป็น artifact)
+
+### 4. เอกสารคู่มือ
+- อัปเดต `apps/web/content/USER_GUIDE.md` อธิบายวิธีเปิด `dev-sonar`, การสร้าง `SONAR_TOKEN`, การเพิ่ม Job `sonarqube-scan` ใน `.gitlab-ci.yml`, และการกดปุ่ม **Open SonarQube** ในหน้า `/scans/[id]`
+
+---
+
+## เกณฑ์การตรวจรับ (Acceptance Criteria)
+- [ ] `docker compose --profile dev-sonar up -d` เปิด SonarQube ได้ที่ `http://localhost:9000` โดยไม่กระทบการรันปกติ
+- [ ] Job `sonarqube-scan` (`sonarsource/sonar-scanner-cli:latest`) สามารถสแกนโค้ดและส่งผลเข้า SonarQube ได้จริงโดยไม่ติด `no space left on device` หรือ proxy error
+- [ ] เมื่อสแกนสำเร็จ `scans.sonarqubeUrl` ถูกบันทึกอัตโนมัติ และหน้า `/scans/[id]` แสดงปุ่ม **Open SonarQube** ที่กดเปิดหน้าโปรเจกต์บน SonarQube ได้จริง
+- [ ] กฎความปลอดภัยของ `egress-proxy` (`rfc1918`, `cloud_metadata`) และ Job Container (`ReadonlyRootfs`, `CapDrop: ALL`, `no-new-privileges`) ยังคงอยู่ครบ
+- [ ] `npm test` และ `npm run typecheck` ผ่าน 0 errors, rebuild Docker และทดสอบจริงบน browser
+- [ ] อัปเดต `apps/web/content/USER_GUIDE.md` เรียบร้อย

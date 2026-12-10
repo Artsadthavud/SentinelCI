@@ -9,6 +9,7 @@
 | ข้อ | หัวข้อ | ขนาด | สถานะ |
 |---|---|---|---|
 | [004](./004-egress-allowlist-sync-to-squid.md) | ซิงก์ Egress Allowlist จากหน้า `/settings` ไปยัง `egress-proxy` (Squid) อัตโนมัติ | M | เปิด |
+| [005](./005-sonarqube-local-profile-and-scan-integration.md) | รองรับการสแกนด้วย SonarQube (Profile `dev-sonar` + ปุ่ม Open SonarQube อัตโนมัติ) | M | เปิด |
 
 ## จอดไว้ (Parked)
 | ข้อ | หัวข้อ | เหตุผล |
