@@ -235,6 +235,96 @@ describe('parseReportAuto', () => {
     expect(summary?.counts.total).toBe(0);
   });
 
+  it('auto-detects and parses SonarQube issues JSON export reports', () => {
+    const sonarReport = {
+      projectKey: 'my-app',
+      issues: [
+        {
+          key: 'AY1',
+          rule: 'typescript:S3649',
+          severity: 'BLOCKER',
+          component: 'my-app:src/db/query.ts',
+          line: 42,
+          message: 'Change this code to not construct SQL queries directly from user-controlled data.',
+          type: 'VULNERABILITY',
+        },
+        {
+          key: 'AY2',
+          rule: 'typescript:S2068',
+          severity: 'CRITICAL',
+          component: 'my-app:src/config.ts',
+          line: 10,
+          message: 'Credentials should not be hard-coded.',
+          type: 'VULNERABILITY',
+        },
+        {
+          key: 'AY3',
+          rule: 'typescript:S3776',
+          severity: 'MAJOR',
+          component: 'my-app:src/app.ts',
+          line: 88,
+          message: 'Refactor this function to reduce its Cognitive Complexity.',
+          type: 'CODE_SMELL',
+        },
+        {
+          key: 'AY4',
+          rule: 'typescript:S1135',
+          severity: 'INFO',
+          component: 'my-app:src/utils.ts',
+          message: 'Complete the task associated to this TODO comment.',
+          type: 'CODE_SMELL',
+        },
+      ],
+      hotspots: [
+        {
+          key: 'HS1',
+          component: 'my-app:src/auth.ts',
+          line: 15,
+          message: 'Make sure using a weak hashing algorithm is safe here.',
+          vulnerabilityProbability: 'HIGH',
+          securityCategory: 'weak-cryptography',
+        },
+      ],
+    };
+
+    const summary = parseReportAuto(JSON.stringify(sonarReport), 'sonarqube-issues.json');
+    expect(summary).not.toBeNull();
+    expect(summary?.tool).toBe('SonarQube');
+    expect(summary?.defectDojoScanType).toBe('');
+    expect(summary?.counts).toEqual({
+      critical: 1,
+      high: 2,
+      medium: 1,
+      low: 0,
+      info: 1,
+      total: 5,
+    });
+    expect(summary?.findings[0]).toMatchObject({
+      tool: 'SonarQube',
+      severity: 'critical',
+      filePath: 'src/db/query.ts',
+      line: 42,
+      ruleId: 'typescript:S3649',
+    });
+    expect(summary?.findings[4]).toMatchObject({
+      tool: 'SonarQube',
+      severity: 'high',
+      filePath: 'src/auth.ts',
+      line: 15,
+      ruleId: 'weak-cryptography',
+    });
+  });
+
+  it('handles empty SonarQube issues JSON when fileName hints sonarqube', () => {
+    const summary = parseReportAuto(
+      JSON.stringify({ projectKey: 'clean-app', issues: [], hotspots: [] }),
+      'sonarqube-issues.json',
+    );
+    expect(summary).not.toBeNull();
+    expect(summary?.tool).toBe('SonarQube');
+    expect(summary?.counts.total).toBe(0);
+  });
+
   it('returns null cleanly on invalid JSON, empty content, or unrecognized formats (never throws)', () => {
     expect(parseReportAuto('')).toBeNull();
     expect(parseReportAuto('   ')).toBeNull();

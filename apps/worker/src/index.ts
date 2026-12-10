@@ -43,6 +43,7 @@ import {
   removeScanContainers,
   runJobContainer,
 } from './runner.js';
+import { extractSonarQubeUrlFromLog } from './sonarqube.js';
 import type Docker from 'dockerode';
 
 const SCANS_QUEUE_NAME = 'scans';
@@ -457,6 +458,7 @@ async function handleRunScan(
     const allArtifactPaths: string[] = [];
     let pipelineFailed = false;
     let firstFailureMessage: string | undefined;
+    let sonarqubeUrl: string | undefined;
 
     for (const parsedJob of orderedJobs) {
       if (await isScanCancelled(db, scanId)) {
@@ -530,6 +532,16 @@ async function handleRunScan(
         `${sanitizeFileSegment(parsedJob.name)}.log`,
       );
       await writeFile(logPath, result.log, 'utf8');
+
+      if (!sonarqubeUrl) {
+        const extractedUrl = extractSonarQubeUrlFromLog(
+          result.log,
+          config.sonarqubePublicUrl,
+        );
+        if (extractedUrl) {
+          sonarqubeUrl = extractedUrl;
+        }
+      }
 
       const jobSucceeded = result.exitCode === 0 && !result.timedOut;
       const jobStatus = jobSucceeded ? 'completed' : 'failed';
@@ -637,6 +649,7 @@ async function handleRunScan(
         status: finalStatus,
         summaryCountsJson: extracted.counts,
         defectdojoEngagementUrl: engagementUrl ?? null,
+        sonarqubeUrl: sonarqubeUrl ?? null,
         errorMessage: finalError,
         finishedAt: new Date(),
       })
@@ -647,6 +660,7 @@ async function handleRunScan(
       status: finalStatus,
       summaryCounts: extracted.counts,
       defectdojoEngagementUrl: engagementUrl ?? null,
+      sonarqubeUrl: sonarqubeUrl ?? null,
     });
   } catch (err) {
     const rawMsg = err instanceof Error ? err.message : String(err);

@@ -147,8 +147,8 @@ export async function runJobContainer(
     HTTPS_PROXY: options.egressProxyUrl,
     http_proxy: options.egressProxyUrl,
     https_proxy: options.egressProxyUrl,
-    NO_PROXY: 'localhost,127.0.0.1',
-    no_proxy: 'localhost,127.0.0.1',
+    NO_PROXY: 'localhost,127.0.0.1,sonarqube',
+    no_proxy: 'localhost,127.0.0.1,sonarqube',
   };
   const envList = Object.entries(envMap).map(([key, val]) => `${key}=${val}`);
 

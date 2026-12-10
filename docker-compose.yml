@@ -114,6 +114,7 @@ services:
       WORKSPACES_DIR: /app/workspaces
       WORKSPACE_VOLUME_NAME: ${WORKSPACE_VOLUME_NAME:-security_scanner_workspaces}
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+      SONARQUBE_PUBLIC_URL: ${SONARQUBE_PUBLIC_URL:-http://localhost:9000}
     volumes:
       - scanner_artifacts:/app/artifacts
       - scanner_workspaces:/app/workspaces
@@ -153,10 +154,31 @@ services:
       - scanner_internal
       - scanner_egress
 
+  # Optional local development SonarQube Community Edition instance.
+  # Spin this up locally with:
+  #   docker compose --profile dev-sonar up -d
+  sonarqube:
+    image: sonarqube:lts-community
+    profiles:
+      - dev-sonar
+    restart: unless-stopped
+    ports:
+      - "${SONARQUBE_PORT:-9000}:9000"
+    volumes:
+      - sonarqube_data:/opt/sonarqube/data
+      - sonarqube_extensions:/opt/sonarqube/extensions
+      - sonarqube_logs:/opt/sonarqube/logs
+    networks:
+      - scanner_internal
+      - scanner_egress
+
 volumes:
   postgres_data:
   scanner_artifacts:
   scanner_workspaces:
+  sonarqube_data:
+  sonarqube_extensions:
+  sonarqube_logs:
 
 networks:
   scanner_internal:

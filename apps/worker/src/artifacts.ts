@@ -266,12 +266,14 @@ export async function extractSafeArtifacts(
       const parsed = parseReportAuto(rawContent, basename(targetPath));
       if (parsed) {
         findings.push(...parsed.findings);
-        dojoItems.push({
-          filePath: targetPath,
-          relativePath: relPath.split(sep).join('/'),
-          scanType: parsed.defectDojoScanType,
-          tool: parsed.tool,
-        });
+        if (parsed.defectDojoScanType) {
+          dojoItems.push({
+            filePath: targetPath,
+            relativePath: relPath.split(sep).join('/'),
+            scanType: parsed.defectDojoScanType,
+            tool: parsed.tool,
+          });
+        }
       }
     } catch {
       // Non-UTF8 or non-report artifact; keep copied file but skip parsing

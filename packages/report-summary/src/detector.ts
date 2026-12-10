@@ -64,6 +64,31 @@ interface GitleaksItem {
   // Intentionally NOT reading Secret or Match to prevent secret leakage
 }
 
+interface SonarQubeIssueItem {
+  key?: unknown;
+  rule?: unknown;
+  severity?: unknown;
+  component?: unknown;
+  line?: unknown;
+  message?: unknown;
+  type?: unknown;
+}
+
+interface SonarQubeHotspotItem {
+  key?: unknown;
+  component?: unknown;
+  line?: unknown;
+  message?: unknown;
+  vulnerabilityProbability?: unknown;
+  securityCategory?: unknown;
+}
+
+interface SonarQubeIssuesReport {
+  projectKey?: unknown;
+  issues?: unknown;
+  hotspots?: unknown;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -353,6 +378,141 @@ function parseGitleaksReport(items: GitleaksItem[]): ParsedReportSummary {
   };
 }
 
+function mapSonarQubeSeverity(rawSeverity: unknown): Severity {
+  if (typeof rawSeverity !== 'string') {
+    return 'info';
+  }
+  switch (rawSeverity.toUpperCase()) {
+    case 'BLOCKER':
+      return 'critical';
+    case 'CRITICAL':
+    case 'HIGH':
+      return 'high';
+    case 'MAJOR':
+    case 'MEDIUM':
+      return 'medium';
+    case 'MINOR':
+    case 'LOW':
+      return 'low';
+    case 'INFO':
+    default:
+      return 'info';
+  }
+}
+
+function stripSonarComponentPrefix(component: unknown): string | undefined {
+  if (typeof component !== 'string' || component.trim().length === 0) {
+    return undefined;
+  }
+  const idx = component.indexOf(':');
+  return idx >= 0 ? component.slice(idx + 1) : component;
+}
+
+function isSonarQubeIssuesReport(
+  parsed: Record<string, unknown>,
+  fileName?: string,
+): boolean {
+  if (!Array.isArray(parsed.issues)) {
+    return false;
+  }
+  if (parsed.issues.length > 0) {
+    return parsed.issues.every(
+      (item) =>
+        isRecord(item) &&
+        typeof item.rule === 'string' &&
+        typeof item.message === 'string',
+    );
+  }
+  const hasSonarMetadata =
+    typeof parsed.projectKey === 'string' || Array.isArray(parsed.hotspots);
+  const fileHint = typeof fileName === 'string' && /sonar/i.test(fileName);
+  return hasSonarMetadata || fileHint;
+}
+
+function parseSonarQubeIssuesReport(
+  parsed: SonarQubeIssuesReport,
+): ParsedReportSummary {
+  const issues = Array.isArray(parsed.issues)
+    ? (parsed.issues as SonarQubeIssueItem[])
+    : [];
+  const hotspots = Array.isArray(parsed.hotspots)
+    ? (parsed.hotspots as SonarQubeHotspotItem[])
+    : [];
+
+  const findings: NormalizedFinding[] = [];
+
+  for (const item of issues) {
+    if (!isRecord(item) || typeof item.rule !== 'string') {
+      continue;
+    }
+    const message =
+      typeof item.message === 'string' && item.message.trim().length > 0
+        ? item.message.trim()
+        : undefined;
+
+    const finding: NormalizedFinding = {
+      tool: 'SonarQube',
+      severity: mapSonarQubeSeverity(item.severity),
+      title: message ?? item.rule,
+      ruleId: item.rule,
+    };
+
+    const filePath = stripSonarComponentPrefix(item.component);
+    if (filePath) {
+      finding.filePath = filePath;
+    }
+    if (typeof item.line === 'number' && Number.isFinite(item.line)) {
+      finding.line = item.line;
+    }
+    if (message) {
+      finding.description = message;
+    }
+
+    findings.push(finding);
+  }
+
+  for (const hs of hotspots) {
+    if (!isRecord(hs)) {
+      continue;
+    }
+    const message =
+      typeof hs.message === 'string' && hs.message.trim().length > 0
+        ? hs.message.trim()
+        : undefined;
+    const ruleId =
+      typeof hs.securityCategory === 'string' && hs.securityCategory.trim().length > 0
+        ? hs.securityCategory.trim()
+        : 'security-hotspot';
+
+    const finding: NormalizedFinding = {
+      tool: 'SonarQube',
+      severity: mapSonarQubeSeverity(hs.vulnerabilityProbability),
+      title: message ?? `Security Hotspot (${ruleId})`,
+      ruleId,
+    };
+
+    const filePath = stripSonarComponentPrefix(hs.component);
+    if (filePath) {
+      finding.filePath = filePath;
+    }
+    if (typeof hs.line === 'number' && Number.isFinite(hs.line)) {
+      finding.line = hs.line;
+    }
+    if (message) {
+      finding.description = message;
+    }
+
+    findings.push(finding);
+  }
+
+  return {
+    defectDojoScanType: '',
+    tool: 'SonarQube',
+    counts: computeSeverityCounts(findings),
+    findings,
+  };
+}
+
 export function parseReportAuto(
   rawContent: string,
   fileName?: string,
@@ -385,6 +545,10 @@ export function parseReportAuto(
 
     if (isTrivyReport(parsed)) {
       return parseTrivyReport(parsed as TrivyReport);
+    }
+
+    if (isSonarQubeIssuesReport(parsed, fileName)) {
+      return parseSonarQubeIssuesReport(parsed as SonarQubeIssuesReport);
     }
 
     return null;

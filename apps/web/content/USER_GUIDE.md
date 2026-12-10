@@ -111,7 +111,149 @@
 
 ---
 
-## 8. ปัญหาที่พบบ่อยและวิธีแก้ไข
+## 8. การใช้งาน SonarQube Scan และ Export รายงาน
+
+SentinelCI รองรับทั้งการเชื่อมต่อกับ **SonarQube / SonarCloud ภายนอก** และการเปิด **SonarQube Community Edition** บนเครื่องเดียวผ่าน Docker Compose profile `dev-sonar`
+
+### 8.1 เปิด SonarQube Community Edition สำหรับทดสอบบนเครื่องเดียว
+```bash
+docker compose --profile dev-sonar up -d
+```
+- เข้าใช้งานได้ที่ `http://localhost:9000` (ครั้งแรกอาจใช้เวลาบูตประมาณ 1–2 นาที และใช้ RAM ~2 GB)
+- ค่าเริ่มต้น login ครั้งแรกคือ `admin` / `admin` (ระบบจะให้ตั้งรหัสผ่านใหม่)
+- หากเปิดให้เข้าจาก URL อื่นที่ไม่ใช่ `http://localhost:9000` ให้ตั้งค่าตัวแปร `SONARQUBE_PUBLIC_URL` ใน environment ของ `worker`
+
+### 8.2 สร้าง Token และตั้งค่า Policy ใน `/settings`
+1. บน SonarQube ไปที่ **My Account → Security → Generate Tokens** สร้าง Token ประเภท **Global Analysis Token** (หรือ **User Token**)
+2. ใน SentinelCI ไปที่ `/settings` → **Credentials Vault** → กดเพิ่ม Secret ประเภท `scanner_secret` เลือก Preset **SonarQube Token** แล้วใส่:
+   - `SONAR_TOKEN`: Token ที่สร้างจาก SonarQube
+   - `SONAR_HOST_URL`: `http://sonarqube:9000` (สำหรับ `dev-sonar` ภายใน Docker) หรือ URL ของ SonarQube/SonarCloud จริง
+3. ใน `/settings` → **Image Allowlist** เพิ่ม:
+   - `sonarsource/sonar-scanner-cli:*` (สำหรับรันสแกน)
+   - `python:3.12-alpine` (หากต้องการใช้ Job `sonarqube-export` เพื่อสร้างไฟล์รายงาน `.json` และ `.html`)
+
+### 8.3 ตัวอย่าง `.gitlab-ci.yml` สำหรับ `sonarqube-scan` และ `sonarqube-export`
+Job Container ของ SentinelCI ทำงานแบบ `ReadonlyRootfs: true` และชี้ `/tmp` เป็น tmpfs ขนาด 512 MB ดังนั้นควรตั้ง `SONAR_USER_HOME=/workspace/.sonar` และลบทิ้งตอนจบเพื่อไม่ให้เต็ม `/tmp` และไม่หลุดเป็น artifact:
+
+```yaml
+stages:
+  - scan
+  - export
+
+sonarqube-scan:
+  stage: scan
+  image:
+    name: sonarsource/sonar-scanner-cli:latest
+    entrypoint: [""]
+  variables:
+    SONAR_USER_HOME: "/workspace/.sonar"
+    SONAR_PROJECT_KEY: "my-app"
+  script:
+    - sonar-scanner -Dsonar.projectKey="${SONAR_PROJECT_KEY}" -Dsonar.sources=. -Dsonar.host.url="${SONAR_HOST_URL}"
+  after_script:
+    - rm -rf /workspace/.sonar
+
+sonarqube-export:
+  stage: export
+  image:
+    name: python:3.12-alpine
+    entrypoint: [""]
+  variables:
+    SONAR_PROJECT_KEY: "my-app"
+  script:
+    - |
+      python3 - <<'PY'
+      import html, json, os, time, urllib.parse, urllib.request
+
+      host = os.environ.get("SONAR_HOST_URL", "http://sonarqube:9000").rstrip("/")
+      token = os.environ["SONAR_TOKEN"]
+      project_key = os.environ.get("SONAR_PROJECT_KEY", "my-app")
+      headers = {"Authorization": f"Bearer {token}"}
+
+      def fetch_json(path):
+          req = urllib.request.Request(f"{host}{path}", headers=headers)
+          with urllib.request.urlopen(req, timeout=30) as resp:
+              return json.loads(resp.read().decode("utf-8"))
+
+      # 1) รอ Compute Engine ประมวลผลเสร็จจาก .scannerwork/report-task.txt
+      task_id = None
+      report_task = ".scannerwork/report-task.txt"
+      if os.path.exists(report_task):
+          with open(report_task, encoding="utf-8") as f:
+              for line in f:
+                  if line.startswith("ceTaskId="):
+                      task_id = line.split("=", 1)[1].strip()
+                      break
+      if task_id:
+          for _ in range(60):
+              status = fetch_json(f"/api/ce/task?id={urllib.parse.quote(task_id)}").get("task", {}).get("status")
+              if status == "SUCCESS":
+                  break
+              if status in ("FAILED", "CANCELED"):
+                  raise SystemExit(f"SonarQube CE task ended with status: {status}")
+              time.sleep(2)
+
+      # 2) ดึง Issues ทุกหน้า, Hotspots, Measures และ Quality Gate
+      q_key = urllib.parse.quote(project_key)
+      issues, page = [], 1
+      while True:
+          data = fetch_json(f"/api/issues/search?componentKeys={q_key}&ps=500&p={page}")
+          batch = data.get("issues", [])
+          issues.extend(batch)
+          if len(issues) >= data.get("paging", {}).get("total", 0) or not batch:
+              break
+          page += 1
+
+      hotspots = fetch_json(f"/api/hotspots/search?projectKey={q_key}&ps=500").get("hotspots", [])
+      measures = fetch_json(f"/api/measures/component?component={q_key}&metricKeys=bugs,vulnerabilities,code_smells,security_hotspots,coverage,duplicated_lines_density")
+      qgate = fetch_json(f"/api/qualitygates/project_status?projectKey={q_key}").get("projectStatus", {})
+
+      payload = {
+          "projectKey": project_key,
+          "qualityGate": qgate,
+          "measures": measures.get("component", {}).get("measures", []),
+          "issues": issues,
+          "hotspots": hotspots,
+      }
+      with open("sonarqube-issues.json", "w", encoding="utf-8") as f:
+          json.dump(payload, f, indent=2)
+
+      # 3) สร้างรายงาน HTML (escape HTML ทุกค่า และไม่พิมพ์ SONAR_TOKEN)
+      rows = []
+      for i in issues:
+          rows.append(
+              f"<tr><td>{html.escape(str(i.get('severity','')))}</td>"
+              f"<td>{html.escape(str(i.get('type','')))}</td>"
+              f"<td>{html.escape(str(i.get('rule','')))}</td>"
+              f"<td>{html.escape(str(i.get('component','')))}:{html.escape(str(i.get('line','')))}</td>"
+              f"<td>{html.escape(str(i.get('message','')))}</td></tr>"
+          )
+      html_doc = (
+          "<!doctype html><meta charset='utf-8'><title>SonarQube Report</title>"
+          f"<h1>SonarQube Report: {html.escape(project_key)}</h1>"
+          f"<p>Quality Gate: <strong>{html.escape(str(qgate.get('status','UNKNOWN')))}</strong> "
+          f"| Issues: {len(issues)} | Hotspots: {len(hotspots)}</p>"
+          "<table border='1' cellspacing='0' cellpadding='6'>"
+          "<thead><tr><th>Severity</th><th>Type</th><th>Rule</th><th>Location</th><th>Message</th></tr></thead>"
+          f"<tbody>{''.join(rows)}</tbody></table>"
+      )
+      with open("sonarqube-report.html", "w", encoding="utf-8") as f:
+          f.write(html_doc)
+      print(f"Exported {len(issues)} issues and {len(hotspots)} hotspots.")
+      PY
+  artifacts:
+    paths:
+      - sonarqube-issues.json
+      - sonarqube-report.html
+```
+
+### 8.4 การดูผลบนหน้า `/scans/[id]`
+- เมื่อ Job `sonarqube-scan` รันสำเร็จ Worker จะดึงลิงก์ Dashboard จาก Log ของ `sonar-scanner` และแปลง host ภายใน (`http://sonarqube:9000`) เป็น `SONARQUBE_PUBLIC_URL` อัตโนมัติ ทำให้ปุ่ม **Open SonarQube** ปรากฏขึ้นในหน้า `/scans/[id]`
+- หากมีไฟล์ `sonarqube-issues.json` ใน `artifacts.paths` ระบบจะอ่านและสรุปจำนวน Severity ขึ้นใน **Read-only Report Summary** ด้วย และสามารถเปิดดูหรือดาวน์โหลด `sonarqube-report.html` ได้จากส่วน Artifacts
+
+---
+
+## 9. ปัญหาที่พบบ่อยและวิธีแก้ไข
 
 | สถานะ / อาการ | สาเหตุที่เป็นไปได้ | วิธีแก้ไข |
 |---|---|---|

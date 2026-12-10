@@ -13,6 +13,7 @@ export interface WorkerConfig {
   workspacesDir: string;
   workspaceVolumeName?: string;
   workerConcurrency: number;
+  sonarqubePublicUrl: string;
 }
 
 export function loadConfig(): WorkerConfig {
@@ -37,5 +38,7 @@ export function loadConfig(): WorkerConfig {
     workspacesDir: resolve(process.env.WORKSPACES_DIR ?? tmpdir()),
     workspaceVolumeName: process.env.WORKSPACE_VOLUME_NAME?.trim() || undefined,
     workerConcurrency,
+    sonarqubePublicUrl:
+      process.env.SONARQUBE_PUBLIC_URL?.trim() || 'http://localhost:9000',
   };
 }
