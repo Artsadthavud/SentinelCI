@@ -290,7 +290,7 @@ describe('parseReportAuto', () => {
     const summary = parseReportAuto(JSON.stringify(sonarReport), 'sonarqube-issues.json');
     expect(summary).not.toBeNull();
     expect(summary?.tool).toBe('SonarQube');
-    expect(summary?.defectDojoScanType).toBe('');
+    expect(summary?.defectDojoScanType).toBe('Generic Findings Import');
     expect(summary?.counts).toEqual({
       critical: 1,
       high: 2,
@@ -313,6 +313,132 @@ describe('parseReportAuto', () => {
       line: 15,
       ruleId: 'weak-cryptography',
     });
+  });
+
+  it('builds a DefectDojo Generic Findings payload from SonarQube issues and hotspots', () => {
+    const sonarReport = {
+      projectKey: 'my-app',
+      issues: [
+        {
+          key: 'AY1',
+          rule: 'typescript:S3649',
+          severity: 'BLOCKER',
+          component: 'my-app:src/db/query.ts',
+          line: 42,
+          message: 'Change this code to not construct SQL queries directly from user-controlled data.',
+          type: 'VULNERABILITY',
+        },
+        {
+          key: 'AY4',
+          rule: 'typescript:S1135',
+          severity: 'INFO',
+          component: 'my-app:src/utils.ts',
+          message: 'Complete the task associated to this TODO comment.',
+          type: 'CODE_SMELL',
+        },
+      ],
+      hotspots: [
+        {
+          key: 'HS1',
+          component: 'my-app:src/auth.ts',
+          line: 15,
+          message: 'Make sure using a weak hashing algorithm is safe here.',
+          vulnerabilityProbability: 'HIGH',
+          securityCategory: 'weak-cryptography',
+        },
+      ],
+    };
+
+    const summary = parseReportAuto(JSON.stringify(sonarReport), 'sonarqube-issues.json');
+    expect(summary?.defectDojoScanType).toBe('Generic Findings Import');
+    expect(summary?.dojoGenericJson).toBeDefined();
+
+    const payload = JSON.parse(summary?.dojoGenericJson ?? '{}') as {
+      findings: Array<Record<string, unknown>>;
+    };
+    expect(Object.keys(payload)).toEqual(['findings']);
+    expect(payload.findings).toHaveLength(3);
+
+    expect(payload.findings[0]).toEqual({
+      title: 'Change this code to not construct SQL queries directly from user-controlled data.',
+      description:
+        'Change this code to not construct SQL queries directly from user-controlled data.\nSonarQube rule: typescript:S3649 (VULNERABILITY)',
+      severity: 'Critical',
+      file_path: 'src/db/query.ts',
+      line: 42,
+      unique_id_from_tool: 'AY1',
+      vuln_id_from_tool: 'typescript:S3649',
+      static_finding: true,
+      dynamic_finding: false,
+      active: true,
+      verified: false,
+      tags: ['sonarqube'],
+    });
+
+    expect(payload.findings[1]).toMatchObject({
+      severity: 'Info',
+      unique_id_from_tool: 'AY4',
+    });
+    expect(payload.findings[1]).not.toHaveProperty('line');
+
+    expect(payload.findings[2]).toMatchObject({
+      title: 'Make sure using a weak hashing algorithm is safe here.',
+      severity: 'High',
+      file_path: 'src/auth.ts',
+      line: 15,
+      unique_id_from_tool: 'HS1',
+      vuln_id_from_tool: 'weak-cryptography',
+    });
+  });
+
+  it('never puts unknown keys, tokens, or project metadata into the Generic payload', () => {
+    const summary = parseReportAuto(
+      JSON.stringify({
+        projectKey: 'my-app',
+        token: 'squ_supersecret',
+        issues: [
+          {
+            key: 'AY9',
+            rule: 'typescript:S2068',
+            severity: 'CRITICAL',
+            component: 'my-app:src/config.ts',
+            message: 'Credentials should not be hard-coded.',
+          },
+        ],
+      }),
+      'sonarqube-issues.json',
+    );
+    const raw = summary?.dojoGenericJson ?? '';
+    expect(raw).not.toContain('squ_supersecret');
+    expect(raw).not.toContain('projectKey');
+
+    const finding = (JSON.parse(raw) as { findings: Array<Record<string, unknown>> }).findings[0];
+    const allowed = new Set([
+      'title',
+      'description',
+      'severity',
+      'file_path',
+      'line',
+      'unique_id_from_tool',
+      'vuln_id_from_tool',
+      'static_finding',
+      'dynamic_finding',
+      'active',
+      'verified',
+      'tags',
+    ]);
+    for (const key of Object.keys(finding)) {
+      expect(allowed.has(key)).toBe(true);
+    }
+  });
+
+  it('omits the Generic payload and DefectDojo scan type when there are no SonarQube findings', () => {
+    const summary = parseReportAuto(
+      JSON.stringify({ projectKey: 'clean-app', issues: [], hotspots: [] }),
+      'sonarqube-issues.json',
+    );
+    expect(summary?.defectDojoScanType).toBe('');
+    expect(summary?.dojoGenericJson).toBeUndefined();
   });
 
   it('handles empty SonarQube issues JSON when fileName hints sonarqube', () => {

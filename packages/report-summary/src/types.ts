@@ -24,6 +24,12 @@ export interface ParsedReportSummary {
   tool: string;
   counts: SeverityCounts;
   findings: NormalizedFinding[];
+  /**
+   * Pre-built JSON for DefectDojo "Generic Findings Import" when the source format has no
+   * DefectDojo parser that fits (e.g. SonarQube export). When set, the worker uploads this
+   * content instead of the original artifact file.
+   */
+  dojoGenericJson?: string;
 }
 
 export function computeSeverityCounts(findings: NormalizedFinding[]): SeverityCounts {
