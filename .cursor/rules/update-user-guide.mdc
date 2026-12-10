@@ -7,5 +7,5 @@ alwaysApply: true
 
 Whenever you add, modify, or remove user-facing features, API routes, UI pages, `.gitlab-ci.yml` supported syntax, security policies, environment variables, or Docker commands in this project:
 
-1. Update `docs/USER_GUIDE.md` (in Thai) in the same task/commit so the manual always reflects the current behavior.
+1. Update `apps/web/content/USER_GUIDE.md` (in Thai) in the same task/commit so the manual always reflects the current behavior. This file is rendered live in the web app at `/guide` (menu "คู่มือการใช้งาน"), so it is the single source of truth.
 2. Keep instructions concrete, accurate, and aligned with actual ports, URLs, and commands in `docker-compose.yml`.

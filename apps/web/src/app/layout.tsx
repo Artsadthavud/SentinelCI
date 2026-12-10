@@ -14,6 +14,7 @@ const navItems = [
   { href: '/scans/new', label: 'New Scan', badge: 'Launch' },
   { href: '/templates', label: 'Templates', badge: 'YAML' },
   { href: '/settings', label: 'Settings', badge: 'Admin' },
+  { href: '/guide', label: 'คู่มือการใช้งาน', badge: 'Guide' },
 ];
 
 export default function RootLayout({

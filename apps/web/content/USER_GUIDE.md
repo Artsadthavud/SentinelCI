@@ -35,6 +35,7 @@ docker compose exec -T -w /app/packages/db api npx drizzle-kit push --force
 
 ### 1.4 ลิงก์เข้าใช้งาน
 - **Web UI:** `http://localhost:3010`
+- **คู่มือการใช้งานบนเว็บ:** เมนู **คู่มือการใช้งาน** ใน Sidebar (`/guide`) — เป็นเอกสารเดียวกับไฟล์นี้
 - **API Health Check:** `http://localhost:4000/api/health`
 - **DefectDojo (กรณีเปิด `dev-dojo`):** `http://localhost:8080`
 
