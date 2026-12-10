@@ -14,6 +14,7 @@ export interface WorkerConfig {
   workspaceVolumeName?: string;
   workerConcurrency: number;
   sonarqubePublicUrl: string;
+  defectdojoPublicUrl: string;
 }
 
 export function loadConfig(): WorkerConfig {
@@ -40,5 +41,7 @@ export function loadConfig(): WorkerConfig {
     workerConcurrency,
     sonarqubePublicUrl:
       process.env.SONARQUBE_PUBLIC_URL?.trim() || 'http://localhost:9000',
+    defectdojoPublicUrl:
+      process.env.DEFECTDOJO_PUBLIC_URL?.trim() || 'http://localhost:8081',
   };
 }

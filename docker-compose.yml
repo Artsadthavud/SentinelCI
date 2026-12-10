@@ -115,6 +115,7 @@ services:
       WORKSPACE_VOLUME_NAME: ${WORKSPACE_VOLUME_NAME:-security_scanner_workspaces}
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
       SONARQUBE_PUBLIC_URL: ${SONARQUBE_PUBLIC_URL:-http://localhost:9000}
+      DEFECTDOJO_PUBLIC_URL: ${DEFECTDOJO_PUBLIC_URL:-http://localhost:8081}
     volumes:
       - scanner_artifacts:/app/artifacts
       - scanner_workspaces:/app/workspaces
@@ -136,20 +137,86 @@ services:
     networks:
       - scanner_egress
 
-  # Optional local development DefectDojo instance.
+  # Optional local development DefectDojo stack.
   # Production runs DefectDojo on a separate server; spin this up locally with:
-  #   docker compose --profile dev-dojo up -d --build
-  defectdojo:
-    image: defectdojo/defectdojo-django:latest
+  #   docker compose --profile dev-dojo up -d
+  defectdojo-postgres:
+    image: postgres:16-alpine
     profiles:
       - dev-dojo
     restart: unless-stopped
     environment:
-      DD_DATABASE_URL: ${DD_DATABASE_URL:-sqlite:////app/db.sqlite3}
+      POSTGRES_USER: ${DD_POSTGRES_USER:-defectdojo}
+      POSTGRES_PASSWORD: ${DD_POSTGRES_PASSWORD:-defectdojo}
+      POSTGRES_DB: ${DD_POSTGRES_DB:-defectdojo}
+    volumes:
+      - defectdojo_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DD_POSTGRES_USER:-defectdojo} -d ${DD_POSTGRES_DB:-defectdojo}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - scanner_internal
+
+  defectdojo-initializer:
+    image: defectdojo/defectdojo-django:latest
+    profiles:
+      - dev-dojo
+    entrypoint: ["/entrypoint-initializer.sh"]
+    restart: "no"
+    depends_on:
+      defectdojo-postgres:
+        condition: service_healthy
+    environment:
+      DD_DATABASE_URL: postgresql://${DD_POSTGRES_USER:-defectdojo}:${DD_POSTGRES_PASSWORD:-defectdojo}@defectdojo-postgres:5432/${DD_POSTGRES_DB:-defectdojo}
+      DD_SECRET_KEY: ${DD_SECRET_KEY:-defectdojo-local-dev-secret-key-change-me-32chars}
+      DD_CREDENTIAL_AES_256_KEY: ${DD_CREDENTIAL_AES_256_KEY:-defectdojo-local-dev-aes-key-32-bytes-minimum}
+      DD_INITIALIZE: "true"
       DD_ADMIN_USER: ${DD_ADMIN_USER:-admin}
       DD_ADMIN_PASSWORD: ${DD_ADMIN_PASSWORD:-admin1234!}
+      DD_ADMIN_MAIL: ${DD_ADMIN_MAIL:-admin@defectdojo.local}
+      DD_ADMIN_FIRST_NAME: Admin
+      DD_ADMIN_LAST_NAME: User
+    networks:
+      - scanner_internal
+
+  defectdojo:
+    image: defectdojo/defectdojo-django:latest
+    profiles:
+      - dev-dojo
+    entrypoint: ["/entrypoint-uwsgi.sh"]
+    restart: unless-stopped
+    depends_on:
+      defectdojo-postgres:
+        condition: service_healthy
+      defectdojo-initializer:
+        condition: service_completed_successfully
+    environment:
+      DD_DATABASE_URL: postgresql://${DD_POSTGRES_USER:-defectdojo}:${DD_POSTGRES_PASSWORD:-defectdojo}@defectdojo-postgres:5432/${DD_POSTGRES_DB:-defectdojo}
+      DD_SECRET_KEY: ${DD_SECRET_KEY:-defectdojo-local-dev-secret-key-change-me-32chars}
+      DD_CREDENTIAL_AES_256_KEY: ${DD_CREDENTIAL_AES_256_KEY:-defectdojo-local-dev-aes-key-32-bytes-minimum}
+      DD_CELERY_BROKER_URL: redis://redis:6379/1
+      DD_ALLOWED_HOSTS: "*"
+      DD_SESSION_COOKIE_SECURE: "False"
+      DD_CSRF_COOKIE_SECURE: "False"
+    networks:
+      - scanner_internal
+      - scanner_egress
+
+  defectdojo-nginx:
+    image: defectdojo/defectdojo-nginx:latest
+    profiles:
+      - dev-dojo
+    restart: unless-stopped
+    depends_on:
+      - defectdojo
+    environment:
+      DD_UWSGI_HOST: defectdojo
+      DD_UWSGI_PORT: "3031"
+      NGINX_METRICS_ENABLED: "false"
     ports:
-      - "8080:8080"
+      - "${DEFECTDOJO_PORT:-8081}:8080"
     networks:
       - scanner_internal
       - scanner_egress
@@ -176,6 +243,7 @@ volumes:
   postgres_data:
   scanner_artifacts:
   scanner_workspaces:
+  defectdojo_postgres_data:
   sonarqube_data:
   sonarqube_extensions:
   sonarqube_logs:

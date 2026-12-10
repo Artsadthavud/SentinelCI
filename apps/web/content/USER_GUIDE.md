@@ -98,7 +98,11 @@
 - หน้า **Template Editor** (`/templates`) จะมีบล็อก `artifacts: paths: [trivy-report.json]` ให้อัตโนมัติในเทมเพลตเริ่มต้น เพื่อให้ได้ไฟล์รายงานตั้งแต่ครั้งแรก
 
 ### 5.4 ส่งต่อไปจัดการต่อใน DefectDojo และ SonarQube
-- หากระบบเชื่อมต่อ **DefectDojo** ไว้ ผลสแกนจะถูกส่งขึ้น DefectDojo อัตโนมัติ และจะมีปุ่ม **Open in DefectDojo** เพื่อเข้าไปทำ Triage, Dedupe หรือ Assign งานให้ทีม Dev ต่อได้ทันที
+- หากระบบเชื่อมต่อ **DefectDojo** ไว้ (ตั้งค่าที่ `/settings` → **External DefectDojo Integration**) ผลสแกนจะถูกส่งขึ้น DefectDojo อัตโนมัติ และจะมีปุ่ม **Open in DefectDojo** เพื่อเข้าไปทำ Triage, Dedupe หรือ Assign งานให้ทีม Dev ต่อได้ทันที
+  - **สร้าง Product และ Engagement อัตโนมัติ:** หากปล่อยช่อง **Default Product Name** ว่างไว้ ระบบจะสร้าง Product ใน DefectDojo ตาม **ชื่อ Project ใน SentinelCI** ให้อัตโนมัติ (หากสแกนแบบไม่ผูกโปรเจกต์ จะใช้ Repository ในรูปแบบ `host/owner/repo` แทน) ภายใต้ Product Type `SentinelCI` โดยใช้ **1 Engagement ต่อ 1 Branch** (`CI/CD - <branch>`)
+  - **หมายเหตุ:** หากกรอก **Default Product Name** ทุกโปรเจกต์จะรวมลง Product ชื่อเดียวกันนั้น ควรใช้เฉพาะกรณีที่ต้องการรวมผลทั้งหมดไว้ที่เดียว
+  - **ชื่อซ้ำกับโปรเจกต์อื่น:** หากมีโปรเจกต์อื่นที่ชื่อเหมือนกันแต่คนละ Repository ระบบจะต่อท้ายชื่อด้วย Repo เช่น `mimi (github.com/tichakon/mimi)` เพื่อไม่ให้รวมผลเข้า Product เดียวกัน (โปรเจกต์ที่ไม่ซ้ำยังใช้ชื่อเดิม) หมายเหตุ: ถ้าชื่อเริ่มซ้ำทีหลัง โปรเจกต์เดิมจะเปลี่ยนไปใช้ Product ชื่อใหม่ และผลสแกนรอบถัด ๆ ไปจะเข้า Product นั้นแทน และอัปเดตผลด้วย `/api/v2/reimport-scan/` แยก Test ตามเครื่องมือ (Semgrep, Trivy, Gitleaks) เพื่อไม่ให้ Engagement บวมและปิดช่องโหว่ที่แก้แล้วให้อัตโนมัติ
+  - **รัน DefectDojo บนเครื่องเดียวสำหรับทดสอบ:** เปิดด้วย `docker compose --profile dev-dojo up -d` แล้วเข้าที่ `http://localhost:8081/login` (บัญชีเริ่มต้น `admin` / `admin1234!`) และกรอก DefectDojo URL ในหน้า Settings เป็น `http://defectdojo-nginx:8080` (ลิงก์ปุ่มบนหน้าเว็บจะชี้มาที่ `http://localhost:8081` ให้อัตโนมัติผ่าน `DEFECTDOJO_PUBLIC_URL`)
 - หากส่งขึ้น DefectDojo ไม่สำเร็จชั่วคราว สามารถกดปุ่ม **Retry DefectDojo Sync** ได้โดยไม่ต้องสแกนใหม่
 - หาก Pipeline มี Job ของ **SonarQube** จะมีลิงก์ **Open in SonarQube** ให้กดเปิดดูผลบน SonarQube Server ได้จากหน้าเดียวกัน
 
@@ -151,12 +155,13 @@ sonarqube-scan:
     entrypoint: [""]
   variables:
     SONAR_USER_HOME: "/workspace/.sonar"
-    SONAR_PROJECT_PREFIX: "my-app"
   script:
     - SAFE_BRANCH=$(echo "${CI_COMMIT_BRANCH:-main}" | tr -cs 'a-zA-Z0-9._-' '-' | sed 's/^-//;s/-$//')
-    - PROJECT_KEY="${SONAR_PROJECT_PREFIX}-${SAFE_BRANCH}"
+    - PROJECT_SLUG="${SONAR_PROJECT_PREFIX:-${CI_PROJECT_PATH_SLUG:-my-app}}"
+    - PROJECT_LABEL="${SONAR_PROJECT_PREFIX:-${CI_PROJECT_NAME:-my-app}}"
+    - PROJECT_KEY="${PROJECT_SLUG}-${SAFE_BRANCH}"
     - echo "${PROJECT_KEY}" > .sonar-project-key
-    - sonar-scanner -Dsonar.projectKey="${PROJECT_KEY}" -Dsonar.projectName="${SONAR_PROJECT_PREFIX} (${CI_COMMIT_BRANCH:-main})" -Dsonar.sources=. -Dsonar.host.url="${SONAR_HOST_URL}"
+    - sonar-scanner -Dsonar.projectKey="${PROJECT_KEY}" -Dsonar.projectName="${PROJECT_LABEL} (${CI_COMMIT_BRANCH:-main})" -Dsonar.sources=. -Dsonar.host.url="${SONAR_HOST_URL}"
   after_script:
     - rm -rf /workspace/.sonar
 
@@ -165,8 +170,6 @@ sonarqube-export:
   image:
     name: python:3.12-alpine
     entrypoint: [""]
-  variables:
-    SONAR_PROJECT_PREFIX: "my-app"
   script:
     - |
       python3 - <<'PY'
@@ -177,7 +180,7 @@ sonarqube-export:
       if os.path.exists(".sonar-project-key"):
           project_key = open(".sonar-project-key", encoding="utf-8").read().strip()
       else:
-          prefix = os.environ.get("SONAR_PROJECT_PREFIX", "my-app")
+          prefix = os.environ.get("SONAR_PROJECT_PREFIX") or os.environ.get("CI_PROJECT_PATH_SLUG") or "my-app"
           safe_branch = re.sub(r"[^a-zA-Z0-9._-]+", "-", os.environ.get("CI_COMMIT_BRANCH", "main")).strip("-")
           project_key = f"{prefix}-{safe_branch}"
       auth = base64.b64encode(f"{token}:".encode("utf-8")).decode("ascii")  # SonarQube user token ใช้ Basic auth (token เป็น username, password ว่าง)
