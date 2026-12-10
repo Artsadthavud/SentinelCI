@@ -6,9 +6,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   api,
   ApiError,
-  createScanLogEventSource,
   fetchEngagementReportBlob,
   fetchScanArtifactBlob,
+  subscribeScanLogStream,
   type ScanArtifactRecord,
   type ScanFindingRecord,
   type ScanJobRecord,
@@ -204,46 +204,32 @@ export default function ScanDetailPage() {
     if (!scanId) return;
 
     setSseStatus('connecting');
-    const source = createScanLogEventSource(scanId);
-
-    const handleConnected = (event: Event) => {
-      setSseStatus('connected');
-      const msgEvent = event as MessageEvent<string>;
-      if (msgEvent.data) {
-        setLogLines((prev) => [...prev, `[stream connected] ${msgEvent.data}`]);
-      }
-    };
-
-    const handleMessage = (event: MessageEvent<string>) => {
-      setSseStatus('connected');
-      const raw = event.data ?? '';
-      try {
-        const parsed = JSON.parse(raw) as {
-          line?: string;
-          message?: string;
-          jobName?: string;
-          timestamp?: string;
-        };
-        const prefix = parsed.jobName ? `[${parsed.jobName}] ` : '';
-        const text = parsed.line ?? parsed.message ?? raw;
-        setLogLines((prev) => [...prev, `${prefix}${text}`]);
-      } catch {
-        setLogLines((prev) => [...prev, raw]);
-      }
-    };
-
-    const handleError = () => {
-      setSseStatus('disconnected');
-    };
-
-    source.addEventListener('connected', handleConnected);
-    source.onmessage = handleMessage;
-    source.onerror = handleError;
+    const unsubscribe = subscribeScanLogStream(scanId, {
+      onStatusChange: (status) => setSseStatus(status),
+      onConnected: (data) => {
+        if (data) {
+          setLogLines((prev) => [...prev, `[stream connected] ${data}`]);
+        }
+      },
+      onMessage: (raw) => {
+        try {
+          const parsed = JSON.parse(raw) as {
+            line?: string;
+            message?: string;
+            jobName?: string;
+            timestamp?: string;
+          };
+          const prefix = parsed.jobName ? `[${parsed.jobName}] ` : '';
+          const text = parsed.line ?? parsed.message ?? raw;
+          setLogLines((prev) => [...prev, `${prefix}${text}`]);
+        } catch {
+          setLogLines((prev) => [...prev, raw]);
+        }
+      },
+    });
 
     return () => {
-      source.removeEventListener('connected', handleConnected);
-      source.close();
-      setSseStatus('disconnected');
+      unsubscribe();
     };
   }, [scanId]);
 
@@ -266,9 +252,17 @@ export default function ScanDetailPage() {
     }
   }, [scan, jobs]);
 
-  // Fetch saved per-job log when a job is selected
+  const selectedJobStatus = useMemo(
+    () => jobs.find((j) => j.jobName === selectedJobLog)?.status ?? null,
+    [jobs, selectedJobLog],
+  );
+
+  // Fetch saved per-job log when a job is selected. The worker only writes the
+  // log file once the job container exits, so skip the request while the job is
+  // still pending/running and re-fetch when its status settles.
+  const selectedJobLogReady = selectedJobStatus !== 'pending' && selectedJobStatus !== 'running';
   useEffect(() => {
-    if (!scanId || !selectedJobLog) return;
+    if (!scanId || !selectedJobLog || !selectedJobLogReady) return;
     let cancelled = false;
     setJobLogLoading(true);
     api
@@ -295,7 +289,7 @@ export default function ScanDetailPage() {
     return () => {
       cancelled = true;
     };
-  }, [scanId, selectedJobLog]);
+  }, [scanId, selectedJobLog, selectedJobLogReady]);
 
   const severityCounts = useMemo(() => {
     const summary = scan?.summaryCountsJson;
@@ -763,9 +757,13 @@ export default function ScanDetailPage() {
                 className="h-[480px] overflow-auto bg-[#070b12] p-4 font-mono text-xs leading-relaxed text-slate-200 whitespace-pre-wrap break-words"
               >
                 {selectedJobLog
-                  ? jobLogLoading
-                    ? `Loading saved log for ${selectedJobLog}...`
-                    : jobLogContent || `No saved log output for job "${selectedJobLog}".`
+                  ? selectedJobStatus === 'pending'
+                    ? `Job "${selectedJobLog}" ยังอยู่ในคิว (pending) — log จะบันทึกเมื่อ job รันจบ`
+                    : selectedJobStatus === 'running'
+                      ? `Job "${selectedJobLog}" กำลังรันอยู่ — ดูผลลัพธ์สดได้ที่แท็บ Live Stream ไฟล์ log จะบันทึกเมื่อ job รันจบ`
+                      : jobLogLoading
+                        ? `Loading saved log for ${selectedJobLog}...`
+                        : jobLogContent || `ไม่มี log ที่บันทึกไว้สำหรับ job "${selectedJobLog}"`
                   : logLines.length > 0
                     ? logLines.join('\n')
                     : 'Waiting for log output from scanner worker...'}

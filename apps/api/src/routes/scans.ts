@@ -16,11 +16,31 @@ import { authenticate } from './auth.js';
 import { validateGitUrl } from '../services/git-sync.js';
 import { ensureProjectForRepo } from '../services/project-resolver.js';
 import type { QueueService } from '../services/queue.js';
+import { loadConfig } from '../config.js';
 
 const MAX_LOG_BYTES = 512 * 1024;
 
 function sanitizeFileSegment(value: string): string {
   return value.replace(/[^a-zA-Z0-9._-]/g, '_');
+}
+
+/**
+ * CORS headers for the hijacked SSE response. `reply.hijack()` bypasses the
+ * @fastify/cors onSend hook, so the headers must be written manually here.
+ * Mirrors the policy in server.ts: `*` reflects the request origin, otherwise
+ * only the configured origin is allowed.
+ */
+function buildSseCorsHeaders(requestOrigin: string | undefined): Record<string, string> {
+  const configured = loadConfig().corsOrigin;
+  const headers: Record<string, string> = { Vary: 'Origin' };
+  if (!requestOrigin) {
+    return headers;
+  }
+  if (configured === '*' || configured === requestOrigin) {
+    headers['Access-Control-Allow-Origin'] = requestOrigin;
+    headers['Access-Control-Allow-Credentials'] = 'true';
+  }
+  return headers;
 }
 
 const jobLogParamSchema = z.object({
@@ -254,6 +274,7 @@ export async function registerScanRoutes(
         'Cache-Control': 'no-cache, no-transform',
         Connection: 'keep-alive',
         'X-Accel-Buffering': 'no',
+        ...buildSseCorsHeaders(request.headers.origin),
       });
 
       reply.raw.write(
