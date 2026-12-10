@@ -8,7 +8,7 @@
 ## คิวเปิด (Open)
 | ข้อ | หัวข้อ | ขนาด | สถานะ |
 |---|---|---|---|
-| — | *(ว่าง)* | — | — |
+| [004](./004-egress-allowlist-sync-to-squid.md) | ซิงก์ Egress Allowlist จากหน้า `/settings` ไปยัง `egress-proxy` (Squid) อัตโนมัติ | M | เปิด |
 
 ## จอดไว้ (Parked)
 | ข้อ | หัวข้อ | เหตุผล |
