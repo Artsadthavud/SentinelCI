@@ -1,0 +1,336 @@
+import { PassThrough } from 'node:stream';
+import Docker from 'dockerode';
+import type { Redis } from 'ioredis';
+
+const MAX_LOG_BYTES = 10 * 1024 * 1024; // 10 MB
+const TRUNCATION_NOTICE = '\n[LOG TRUNCATED AT 10MB]\n';
+const SCAN_LABEL_KEY = 'scanner.scan-id';
+
+export interface RunJobContainerOptions {
+  docker?: Docker;
+  dockerProxyHost: string;
+  egressProxyUrl: string;
+  scanId: string;
+  jobName: string;
+  image: string;
+  entrypoint?: string[];
+  workspaceDir: string;
+  beforeScript?: string[];
+  script: string[];
+  afterScript?: string[];
+  env?: Record<string, string>;
+  memoryMb?: number;
+  cpuLimit?: number;
+  timeoutSec?: number;
+  secretsToMask?: string[];
+  redisPub?: Redis;
+}
+
+export interface RunJobContainerResult {
+  exitCode: number;
+  timedOut: boolean;
+  log: string;
+}
+
+export function createDockerClient(dockerProxyHost: string): Docker {
+  const normalized = /^https?:\/\//i.test(dockerProxyHost)
+    ? dockerProxyHost
+    : `http://${dockerProxyHost}`;
+  const parsed = new URL(normalized);
+  const protocol: 'http' | 'https' =
+    parsed.protocol === 'https:' ? 'https' : 'http';
+  const port = parsed.port
+    ? Number.parseInt(parsed.port, 10)
+    : protocol === 'https'
+      ? 2376
+      : 2375;
+
+  return new Docker({
+    protocol,
+    host: parsed.hostname,
+    port,
+  });
+}
+
+export function maskSecrets(input: string, secrets: string[]): string {
+  if (!input || secrets.length === 0) {
+    return input;
+  }
+
+  let output = input;
+  for (const secret of secrets) {
+    if (!secret || secret.length < 4) {
+      continue;
+    }
+    output = output.split(secret).join('[MASKED]');
+    const encoded = encodeURIComponent(secret);
+    if (encoded !== secret) {
+      output = output.split(encoded).join('[MASKED]');
+    }
+  }
+  return output;
+}
+
+function buildShellScript(
+  beforeScript: string[],
+  script: string[],
+  afterScript: string[],
+): string {
+  const mainCommands = [...beforeScript, ...script].filter(
+    (cmd) => cmd.trim().length > 0,
+  );
+  const cleanupCommands = afterScript.filter((cmd) => cmd.trim().length > 0);
+
+  if (cleanupCommands.length === 0) {
+    return ['set -e', ...mainCommands].join('\n');
+  }
+
+  return [
+    'set -e',
+    'EXIT_CODE=0',
+    '(',
+    ...mainCommands,
+    ') || EXIT_CODE=$?',
+    'set +e',
+    ...cleanupCommands,
+    'exit $EXIT_CODE',
+  ].join('\n');
+}
+
+async function ensureImagePresent(docker: Docker, image: string): Promise<void> {
+  try {
+    await docker.getImage(image).inspect();
+    return;
+  } catch {
+    // Image not present locally; pull via Docker proxy
+  }
+
+  const stream = await docker.pull(image);
+  await new Promise<void>((resolve, reject) => {
+    docker.modem.followProgress(stream, (err: Error | null) => {
+      if (err) {
+        reject(err);
+      } else {
+        resolve();
+      }
+    });
+  });
+}
+
+export async function runJobContainer(
+  options: RunJobContainerOptions,
+): Promise<RunJobContainerResult> {
+  const docker = options.docker ?? createDockerClient(options.dockerProxyHost);
+  const secrets = (options.secretsToMask ?? []).filter(
+    (value) => typeof value === 'string' && value.length >= 4,
+  );
+
+  await ensureImagePresent(docker, options.image);
+
+  const memoryMb = Math.max(64, options.memoryMb ?? 1024);
+  const cpuLimit = Math.max(0.25, options.cpuLimit ?? 1);
+  const timeoutSec = Math.max(10, options.timeoutSec ?? 600);
+
+  const envMap: Record<string, string> = {
+    ...(options.env ?? {}),
+    HTTP_PROXY: options.egressProxyUrl,
+    HTTPS_PROXY: options.egressProxyUrl,
+    http_proxy: options.egressProxyUrl,
+    https_proxy: options.egressProxyUrl,
+    NO_PROXY: 'localhost,127.0.0.1',
+    no_proxy: 'localhost,127.0.0.1',
+  };
+  const envList = Object.entries(envMap).map(([key, val]) => `${key}=${val}`);
+
+  const shellScript = buildShellScript(
+    options.beforeScript ?? [],
+    options.script,
+    options.afterScript ?? [],
+  );
+
+  const container = await docker.createContainer({
+    Image: options.image,
+    ...(options.entrypoint ? { Entrypoint: options.entrypoint } : {}),
+    Cmd: ['sh', '-c', shellScript],
+    WorkingDir: '/workspace',
+    Tty: false,
+    AttachStdout: true,
+    AttachStderr: true,
+    OpenStdin: false,
+    Env: envList,
+    Labels: {
+      [SCAN_LABEL_KEY]: options.scanId,
+      'scanner.job-name': options.jobName,
+      'scanner.created-at': String(Date.now()),
+    },
+    HostConfig: {
+      Binds: [`${options.workspaceDir}:/workspace:rw`],
+      Privileged: false,
+      CapDrop: ['ALL'],
+      SecurityOpt: ['no-new-privileges:true'],
+      ReadonlyRootfs: true,
+      Tmpfs: {
+        '/tmp': 'rw,noexec,nosuid,size=512m',
+      },
+      Memory: memoryMb * 1024 * 1024,
+      NanoCpus: Math.floor(cpuLimit * 1_000_000_000),
+      PidsLimit: 512,
+    },
+  });
+
+  const channel = `scan-logs:${options.scanId}`;
+  const logChunks: Buffer[] = [];
+  let accumulatedBytes = 0;
+  let truncated = false;
+  let timedOut = false;
+  let timeoutHandle: NodeJS.Timeout | undefined;
+
+  const handleChunk = (streamName: 'stdout' | 'stderr', raw: Buffer): void => {
+    const masked = maskSecrets(raw.toString('utf8'), secrets);
+    const maskedBuf = Buffer.from(masked, 'utf8');
+
+    if (options.redisPub) {
+      void options.redisPub
+        .publish(
+          channel,
+          JSON.stringify({
+            type: 'log',
+            scanId: options.scanId,
+            jobName: options.jobName,
+            stream: streamName,
+            chunk: masked,
+            timestamp: new Date().toISOString(),
+          }),
+        )
+        .catch(() => {
+          // Best-effort log streaming
+        });
+    }
+
+    if (truncated) {
+      return;
+    }
+
+    const remaining = MAX_LOG_BYTES - accumulatedBytes;
+    if (maskedBuf.length <= remaining) {
+      logChunks.push(maskedBuf);
+      accumulatedBytes += maskedBuf.length;
+    } else {
+      if (remaining > 0) {
+        logChunks.push(maskedBuf.subarray(0, remaining));
+        accumulatedBytes += remaining;
+      }
+      logChunks.push(Buffer.from(TRUNCATION_NOTICE, 'utf8'));
+      truncated = true;
+    }
+  };
+
+  try {
+    const attachStream = await container.attach({
+      stream: true,
+      stdout: true,
+      stderr: true,
+    });
+
+    const stdoutStream = new PassThrough();
+    const stderrStream = new PassThrough();
+
+    stdoutStream.on('data', (chunk: Buffer) => handleChunk('stdout', chunk));
+    stderrStream.on('data', (chunk: Buffer) => handleChunk('stderr', chunk));
+
+    docker.modem.demuxStream(attachStream, stdoutStream, stderrStream);
+
+    await container.start();
+
+    timeoutHandle = setTimeout(() => {
+      timedOut = true;
+      void (async () => {
+        try {
+          await container.stop({ t: 5 });
+        } catch {
+          try {
+            await container.kill();
+          } catch {
+            // Container may already have exited
+          }
+        }
+      })();
+    }, timeoutSec * 1000);
+
+    const waitResult = (await container.wait()) as { StatusCode?: number };
+    const exitCode = timedOut ? 124 : (waitResult.StatusCode ?? 1);
+
+    // Give demuxed streams a brief tick to flush trailing output
+    await new Promise<void>((resolve) => setTimeout(resolve, 50));
+
+    return {
+      exitCode,
+      timedOut,
+      log: Buffer.concat(logChunks).toString('utf8'),
+    };
+  } finally {
+    if (timeoutHandle) {
+      clearTimeout(timeoutHandle);
+    }
+    try {
+      await container.remove({ force: true });
+    } catch {
+      // Ignore if already removed
+    }
+  }
+}
+
+export async function removeScanContainers(
+  docker: Docker,
+  scanId: string,
+): Promise<number> {
+  const containers = await docker.listContainers({
+    all: true,
+    filters: {
+      label: [`${SCAN_LABEL_KEY}=${scanId}`],
+    },
+  });
+
+  let removed = 0;
+  for (const info of containers) {
+    try {
+      await docker.getContainer(info.Id).remove({ force: true });
+      removed += 1;
+    } catch {
+      // Ignore containers already removed
+    }
+  }
+  return removed;
+}
+
+export async function cleanupOrphanContainers(
+  docker: Docker,
+  maxAgeMs = 30 * 60 * 1000,
+): Promise<number> {
+  const containers = await docker.listContainers({
+    all: true,
+    filters: {
+      label: [SCAN_LABEL_KEY],
+    },
+  });
+
+  const nowMs = Date.now();
+  let removed = 0;
+
+  for (const info of containers) {
+    const createdAtMs = info.Created * 1000;
+    const isExited = info.State !== 'running';
+    const isStale = nowMs - createdAtMs >= maxAgeMs;
+
+    if (isExited || isStale) {
+      try {
+        await docker.getContainer(info.Id).remove({ force: true });
+        removed += 1;
+      } catch {
+        // Ignore if container disappeared concurrently
+      }
+    }
+  }
+
+  return removed;
+}

@@ -1,0 +1,788 @@
+import { readFileSync } from 'node:fs';
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { isAbsolute, join, relative, resolve } from 'node:path';
+import { Worker, type Job } from 'bullmq';
+import { eq } from 'drizzle-orm';
+import { Redis } from 'ioredis';
+import {
+  createDb,
+  credentials,
+  decryptSecret,
+  scanFindings,
+  scanJobs,
+  scans,
+  systemPolicies,
+  templates,
+  type Database,
+  type DefectDojoConfig,
+} from '@scanner/db';
+import {
+  parseGitLabCI,
+  validatePipelinePolicy,
+  type ParsedJob,
+} from '@scanner/pipeline-core';
+import {
+  extractSafeArtifacts,
+  type DojoImportItem,
+} from './artifacts.js';
+import { safeGitClone } from './clone.js';
+import { loadConfig, type WorkerConfig } from './config.js';
+import { importToDefectDojo } from './defectdojo.js';
+import {
+  cleanupOrphanContainers,
+  createDockerClient,
+  maskSecrets,
+  removeScanContainers,
+  runJobContainer,
+} from './runner.js';
+import type Docker from 'dockerode';
+
+const SCANS_QUEUE_NAME = 'scans';
+const DEFAULT_POLICY_KEY = 'default';
+const ORPHAN_CLEANUP_INTERVAL_MS = 5 * 60 * 1000;
+const DOJO_MANIFEST_FILENAME = 'dojo-manifest.json';
+
+interface ScanJobPayload {
+  scanId: string;
+  action?: 'run' | 'retry-dojo';
+}
+
+interface ResolvedSecrets {
+  gitToken?: string;
+  scannerEnv: Record<string, string>;
+  secretsToMask: string[];
+}
+
+interface DojoManifest {
+  scanId: string;
+  repoUrl: string;
+  branch: string;
+  commitSha?: string;
+  items: DojoImportItem[];
+}
+
+function scanLogsChannel(scanId: string): string {
+  return `scan-logs:${scanId}`;
+}
+
+async function publishEvent(
+  redisPub: Redis,
+  scanId: string,
+  payload: Record<string, unknown>,
+): Promise<void> {
+  try {
+    await redisPub.publish(
+      scanLogsChannel(scanId),
+      JSON.stringify({
+        scanId,
+        timestamp: new Date().toISOString(),
+        ...payload,
+      }),
+    );
+  } catch {
+    // Best-effort event publishing
+  }
+}
+
+function sanitizeFileSegment(input: string): string {
+  return input.replace(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 120) || 'job';
+}
+
+function parseCredentialPayload(plaintext: string): unknown {
+  const trimmed = plaintext.trim();
+  if (trimmed.startsWith('{')) {
+    try {
+      return JSON.parse(trimmed) as unknown;
+    } catch {
+      return trimmed;
+    }
+  }
+  return trimmed;
+}
+
+function extractTokenFromPayload(plaintext: string): string | undefined {
+  const parsed = parseCredentialPayload(plaintext);
+  if (typeof parsed === 'string') {
+    return parsed.length > 0 ? parsed : undefined;
+  }
+  if (typeof parsed === 'object' && parsed !== null) {
+    const record = parsed as Record<string, unknown>;
+    for (const key of ['token', 'apiToken', 'api_token', 'password', 'secret']) {
+      if (typeof record[key] === 'string' && record[key].length > 0) {
+        return record[key];
+      }
+    }
+  }
+  return undefined;
+}
+
+async function loadResolvedSecrets(
+  db: Database,
+  vaultMasterKey: string,
+): Promise<ResolvedSecrets> {
+  const rows = await db.select().from(credentials);
+  let gitToken: string | undefined;
+  const scannerEnv: Record<string, string> = {};
+  const secretsToMask: string[] = [];
+
+  for (const row of rows) {
+    let plaintext: string;
+    try {
+      plaintext = decryptSecret(row.encryptedPayload, vaultMasterKey);
+    } catch {
+      continue;
+    }
+
+    if (row.type === 'git_pat') {
+      const token = extractTokenFromPayload(plaintext);
+      if (token) {
+        if (!gitToken) {
+          gitToken = token;
+        }
+        secretsToMask.push(token);
+      }
+    } else if (row.type === 'scanner_secret') {
+      const parsed = parseCredentialPayload(plaintext);
+      if (typeof parsed === 'string' && parsed.length > 0) {
+        const envName = row.name
+          .toUpperCase()
+          .replace(/[^A-Z0-9_]/g, '_');
+        if (envName) {
+          scannerEnv[envName] = parsed;
+        }
+        secretsToMask.push(parsed);
+      } else if (typeof parsed === 'object' && parsed !== null) {
+        for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+          if (typeof v === 'string' && v.length > 0) {
+            scannerEnv[k] = v;
+            secretsToMask.push(v);
+          }
+        }
+      }
+    }
+  }
+
+  return { gitToken, scannerEnv, secretsToMask };
+}
+
+async function resolveDefectDojoToken(
+  db: Database,
+  dojoConfig: DefectDojoConfig,
+  vaultMasterKey: string,
+): Promise<string | undefined> {
+  if (!dojoConfig.credentialId) {
+    return undefined;
+  }
+  const [cred] = await db
+    .select()
+    .from(credentials)
+    .where(eq(credentials.id, dojoConfig.credentialId))
+    .limit(1);
+
+  if (!cred) {
+    return undefined;
+  }
+
+  try {
+    const plaintext = decryptSecret(cred.encryptedPayload, vaultMasterKey);
+    return extractTokenFromPayload(plaintext);
+  } catch {
+    return undefined;
+  }
+}
+
+async function syncItemsToDefectDojo(
+  db: Database,
+  dojoConfig: DefectDojoConfig,
+  vaultMasterKey: string,
+  manifest: DojoManifest,
+  redisPub: Redis,
+): Promise<string | undefined> {
+  if (!dojoConfig.enabled || !dojoConfig.url || manifest.items.length === 0) {
+    return undefined;
+  }
+
+  const apiToken = await resolveDefectDojoToken(db, dojoConfig, vaultMasterKey);
+  if (!apiToken) {
+    throw new Error('DefectDojo is enabled but API token credential could not be resolved');
+  }
+
+  let engagementUrl: string | undefined;
+  for (const item of manifest.items) {
+    await publishEvent(redisPub, manifest.scanId, {
+      type: 'log',
+      jobName: 'defectdojo',
+      stream: 'stdout',
+      chunk: `Uploading ${item.relativePath} (${item.scanType}) to DefectDojo...\n`,
+    });
+
+    const result = await importToDefectDojo(
+      {
+        url: dojoConfig.url,
+        apiToken,
+        productName: dojoConfig.productName,
+      },
+      {
+        repoUrl: manifest.repoUrl,
+        scanId: manifest.scanId,
+        filePath: item.filePath,
+        scanType: item.scanType,
+        branch: manifest.branch,
+        commitSha: manifest.commitSha,
+      },
+    );
+    engagementUrl = result.engagementUrl;
+  }
+
+  return engagementUrl;
+}
+
+function createSafeLocalFileResolver(
+  workspaceDir: string,
+): (localPath: string) => string | null {
+  const root = resolve(workspaceDir);
+  return (localPath: string): string | null => {
+    const trimmed = localPath.trim().replace(/^\/+/, '');
+    if (!trimmed || trimmed.includes('\0')) {
+      return null;
+    }
+    const resolvedPath = resolve(root, trimmed);
+    const rel = relative(root, resolvedPath);
+    if (rel.startsWith('..') || isAbsolute(rel)) {
+      return null;
+    }
+    try {
+      return readFileSync(resolvedPath, 'utf8');
+    } catch {
+      return null;
+    }
+  };
+}
+
+function orderJobsByStage(stages: string[], jobs: ParsedJob[]): ParsedJob[] {
+  const stageIndex = new Map<string, number>();
+  stages.forEach((stage, idx) => stageIndex.set(stage, idx));
+
+  return [...jobs].sort((a, b) => {
+    const aIdx = stageIndex.get(a.stage) ?? Number.MAX_SAFE_INTEGER;
+    const bIdx = stageIndex.get(b.stage) ?? Number.MAX_SAFE_INTEGER;
+    return aIdx - bIdx;
+  });
+}
+
+async function isScanCancelled(db: Database, scanId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ status: scans.status })
+    .from(scans)
+    .where(eq(scans.id, scanId))
+    .limit(1);
+  return !row || row.status === 'cancelled';
+}
+
+async function handleRunScan(
+  scanId: string,
+  config: WorkerConfig,
+  db: Database,
+  docker: Docker,
+  redisPub: Redis,
+): Promise<void> {
+  const [scan] = await db
+    .select()
+    .from(scans)
+    .where(eq(scans.id, scanId))
+    .limit(1);
+
+  if (!scan || scan.status === 'cancelled') {
+    return;
+  }
+
+  await db
+    .update(scans)
+    .set({
+      status: 'running',
+      startedAt: new Date(),
+      errorMessage: null,
+    })
+    .where(eq(scans.id, scanId));
+
+  await publishEvent(redisPub, scanId, {
+    type: 'status',
+    status: 'running',
+  });
+
+  let workspaceDir: string | undefined;
+  let secretsToMask: string[] = [];
+
+  try {
+    const [policyRow] = await db
+      .select()
+      .from(systemPolicies)
+      .where(eq(systemPolicies.key, DEFAULT_POLICY_KEY))
+      .limit(1);
+
+    const resolvedSecrets = await loadResolvedSecrets(
+      db,
+      config.vaultMasterKey,
+    );
+    secretsToMask = resolvedSecrets.secretsToMask;
+
+    workspaceDir = await mkdtemp(join(tmpdir(), `scanner-ws-${scanId.slice(0, 8)}-`));
+
+    await publishEvent(redisPub, scanId, {
+      type: 'log',
+      jobName: 'clone',
+      stream: 'stdout',
+      chunk: `Cloning ${scan.repoUrl} (branch: ${scan.branch})...\n`,
+    });
+
+    const { commitSha } = await safeGitClone(
+      scan.repoUrl,
+      scan.branch,
+      workspaceDir,
+      resolvedSecrets.gitToken,
+    );
+
+    await db
+      .update(scans)
+      .set({ commitSha })
+      .where(eq(scans.id, scanId));
+
+    let rawYaml: string;
+    if (scan.templateId) {
+      const [tpl] = await db
+        .select()
+        .from(templates)
+        .where(eq(templates.id, scan.templateId))
+        .limit(1);
+      if (!tpl) {
+        throw new Error(`Referenced template ${scan.templateId} was not found`);
+      }
+      rawYaml = tpl.yamlContent;
+    } else {
+      const ciPath = join(workspaceDir, '.gitlab-ci.yml');
+      try {
+        rawYaml = await readFile(ciPath, 'utf8');
+      } catch {
+        throw new Error('No template selected and .gitlab-ci.yml was not found in repository');
+      }
+    }
+
+    const pipeline = parseGitLabCI(rawYaml, {
+      resolveLocalFile: createSafeLocalFileResolver(workspaceDir),
+    });
+
+    await db
+      .update(scans)
+      .set({ mergedYaml: pipeline.mergedYaml })
+      .where(eq(scans.id, scanId));
+
+    const resourceLimits = policyRow?.resourceLimits ?? {};
+    const maxJobTimeoutSec = resourceLimits.timeoutSeconds ?? 600;
+    const imageAllowlist = policyRow?.imageAllowlist ?? [];
+
+    const policyValidation = validatePipelinePolicy(pipeline, {
+      imageAllowlist,
+      maxJobTimeoutSec,
+      allowPrivileged: false,
+    });
+
+    if (!policyValidation.allowed) {
+      throw new Error(
+        `Pipeline blocked by security policy: ${policyValidation.violations.join('; ')}`,
+      );
+    }
+
+    const orderedJobs = orderJobsByStage(pipeline.stages, pipeline.jobs);
+    const jobRecordIds = new Map<string, string>();
+
+    for (const parsedJob of orderedJobs) {
+      const [inserted] = await db
+        .insert(scanJobs)
+        .values({
+          scanId,
+          stage: parsedJob.stage,
+          jobName: parsedJob.name,
+          image: parsedJob.image?.name ?? '',
+          status: 'pending',
+        })
+        .returning({ id: scanJobs.id });
+
+      if (inserted) {
+        jobRecordIds.set(parsedJob.name, inserted.id);
+      }
+    }
+
+    const scanArtifactsDir = join(config.artifactsDir, scanId);
+    const logsDir = join(scanArtifactsDir, 'logs');
+    await mkdir(logsDir, { recursive: true });
+
+    const allArtifactPaths: string[] = [];
+    let pipelineFailed = false;
+    let firstFailureMessage: string | undefined;
+
+    for (const parsedJob of orderedJobs) {
+      if (await isScanCancelled(db, scanId)) {
+        await publishEvent(redisPub, scanId, {
+          type: 'status',
+          status: 'cancelled',
+        });
+        return;
+      }
+
+      const jobRowId = jobRecordIds.get(parsedJob.name);
+      if (!parsedJob.image?.name) {
+        continue;
+      }
+
+      if (jobRowId) {
+        await db
+          .update(scanJobs)
+          .set({ status: 'running', startedAt: new Date() })
+          .where(eq(scanJobs.id, jobRowId));
+      }
+
+      await publishEvent(redisPub, scanId, {
+        type: 'job_status',
+        jobName: parsedJob.name,
+        stage: parsedJob.stage,
+        status: 'running',
+      });
+
+      const mergedEnv: Record<string, string> = {
+        ...resolvedSecrets.scannerEnv,
+        ...pipeline.variables,
+        ...parsedJob.variables,
+        CI: 'true',
+        CI_COMMIT_SHA: commitSha,
+        CI_COMMIT_BRANCH: scan.branch,
+        CI_JOB_NAME: parsedJob.name,
+        CI_JOB_STAGE: parsedJob.stage,
+      };
+
+      const jobTimeoutSec = Math.min(
+        parsedJob.timeoutSec ?? maxJobTimeoutSec,
+        maxJobTimeoutSec,
+      );
+
+      const result = await runJobContainer({
+        docker,
+        dockerProxyHost: config.dockerProxyHost,
+        egressProxyUrl: config.egressProxyUrl,
+        scanId,
+        jobName: parsedJob.name,
+        image: parsedJob.image.name,
+        entrypoint: parsedJob.image.entrypoint,
+        workspaceDir,
+        beforeScript: parsedJob.beforeScript,
+        script: parsedJob.script,
+        afterScript: parsedJob.afterScript,
+        env: mergedEnv,
+        memoryMb: resourceLimits.memoryMb ?? 1024,
+        cpuLimit: resourceLimits.cpuLimit ?? 1,
+        timeoutSec: jobTimeoutSec,
+        secretsToMask,
+        redisPub,
+      });
+
+      const logPath = join(
+        logsDir,
+        `${sanitizeFileSegment(parsedJob.name)}.log`,
+      );
+      await writeFile(logPath, result.log, 'utf8');
+
+      const jobSucceeded = result.exitCode === 0 && !result.timedOut;
+      const jobStatus = jobSucceeded ? 'completed' : 'failed';
+
+      if (jobRowId) {
+        await db
+          .update(scanJobs)
+          .set({
+            status: jobStatus,
+            exitCode: result.exitCode,
+            logPath,
+            finishedAt: new Date(),
+          })
+          .where(eq(scanJobs.id, jobRowId));
+      }
+
+      await publishEvent(redisPub, scanId, {
+        type: 'job_status',
+        jobName: parsedJob.name,
+        stage: parsedJob.stage,
+        status: jobStatus,
+        exitCode: result.exitCode,
+        timedOut: result.timedOut,
+      });
+
+      if (parsedJob.artifactsPaths.length > 0) {
+        allArtifactPaths.push(...parsedJob.artifactsPaths);
+      }
+
+      if (!jobSucceeded && !parsedJob.allowFailure) {
+        pipelineFailed = true;
+        firstFailureMessage = result.timedOut
+          ? `Job "${parsedJob.name}" timed out after ${jobTimeoutSec}s`
+          : `Job "${parsedJob.name}" failed with exit code ${result.exitCode}`;
+        break;
+      }
+    }
+
+    const extracted = await extractSafeArtifacts(
+      workspaceDir,
+      allArtifactPaths,
+      join(scanArtifactsDir, 'reports'),
+    );
+
+    await db.delete(scanFindings).where(eq(scanFindings.scanId, scanId));
+    if (extracted.findings.length > 0) {
+      await db.insert(scanFindings).values(
+        extracted.findings.map((finding) => ({
+          scanId,
+          tool: finding.tool,
+          severity: finding.severity,
+          title: finding.title,
+          filePath: finding.filePath ?? null,
+          line: finding.line ?? null,
+          ruleId: finding.ruleId ?? null,
+          description: finding.description ?? null,
+        })),
+      );
+    }
+
+    const manifest: DojoManifest = {
+      scanId,
+      repoUrl: scan.repoUrl,
+      branch: scan.branch,
+      commitSha,
+      items: extracted.dojoItems,
+    };
+    await writeFile(
+      join(scanArtifactsDir, DOJO_MANIFEST_FILENAME),
+      JSON.stringify(manifest, null, 2),
+      'utf8',
+    );
+
+    let engagementUrl: string | undefined;
+    let dojoError: string | undefined;
+    const dojoConfig = policyRow?.defectdojoConfig ?? {};
+    if (dojoConfig.enabled && dojoConfig.url && extracted.dojoItems.length > 0) {
+      try {
+        engagementUrl = await syncItemsToDefectDojo(
+          db,
+          dojoConfig,
+          config.vaultMasterKey,
+          manifest,
+          redisPub,
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        dojoError = maskSecrets(msg, secretsToMask);
+        await publishEvent(redisPub, scanId, {
+          type: 'log',
+          jobName: 'defectdojo',
+          stream: 'stderr',
+          chunk: `DefectDojo sync failed: ${dojoError}\n`,
+        });
+      }
+    }
+
+    const finalStatus = pipelineFailed ? 'failed' : 'completed';
+    const finalError =
+      firstFailureMessage ?? (dojoError ? `DefectDojo sync error: ${dojoError}` : null);
+
+    await db
+      .update(scans)
+      .set({
+        status: finalStatus,
+        summaryCountsJson: extracted.counts,
+        defectdojoEngagementUrl: engagementUrl ?? null,
+        errorMessage: finalError,
+        finishedAt: new Date(),
+      })
+      .where(eq(scans.id, scanId));
+
+    await publishEvent(redisPub, scanId, {
+      type: 'status',
+      status: finalStatus,
+      summaryCounts: extracted.counts,
+      defectdojoEngagementUrl: engagementUrl ?? null,
+    });
+  } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    const safeMsg = maskSecrets(rawMsg, secretsToMask);
+
+    await db
+      .update(scans)
+      .set({
+        status: 'failed',
+        errorMessage: safeMsg,
+        finishedAt: new Date(),
+      })
+      .where(eq(scans.id, scanId));
+
+    await publishEvent(redisPub, scanId, {
+      type: 'status',
+      status: 'failed',
+      error: safeMsg,
+    });
+  } finally {
+    await removeScanContainers(docker, scanId).catch(() => {
+      // Best-effort container cleanup
+    });
+    if (workspaceDir) {
+      await rm(workspaceDir, { recursive: true, force: true }).catch(() => {
+        // Best-effort workspace cleanup
+      });
+    }
+  }
+}
+
+async function handleRetryDojo(
+  scanId: string,
+  config: WorkerConfig,
+  db: Database,
+  redisPub: Redis,
+): Promise<void> {
+  const [scan] = await db
+    .select()
+    .from(scans)
+    .where(eq(scans.id, scanId))
+    .limit(1);
+
+  if (!scan) {
+    return;
+  }
+
+  const [policyRow] = await db
+    .select()
+    .from(systemPolicies)
+    .where(eq(systemPolicies.key, DEFAULT_POLICY_KEY))
+    .limit(1);
+
+  const dojoConfig = policyRow?.defectdojoConfig ?? {};
+  if (!dojoConfig.enabled || !dojoConfig.url) {
+    throw new Error('DefectDojo integration is not enabled or configured');
+  }
+
+  const manifestPath = join(config.artifactsDir, scanId, DOJO_MANIFEST_FILENAME);
+  const rawManifest = await readFile(manifestPath, 'utf8');
+  const manifest = JSON.parse(rawManifest) as DojoManifest;
+
+  const engagementUrl = await syncItemsToDefectDojo(
+    db,
+    dojoConfig,
+    config.vaultMasterKey,
+    manifest,
+    redisPub,
+  );
+
+  if (engagementUrl) {
+    await db
+      .update(scans)
+      .set({
+        defectdojoEngagementUrl: engagementUrl,
+        errorMessage: null,
+      })
+      .where(eq(scans.id, scanId));
+
+    await publishEvent(redisPub, scanId, {
+      type: 'dojo_synced',
+      defectdojoEngagementUrl: engagementUrl,
+    });
+  }
+}
+
+async function main(): Promise<void> {
+  const config = loadConfig();
+  const { db, pool } = createDb(config.databaseUrl);
+  const docker = createDockerClient(config.dockerProxyHost);
+
+  const workerConnection = new Redis(config.redisUrl, {
+    maxRetriesPerRequest: null,
+  });
+  const redisPub = new Redis(config.redisUrl, {
+    maxRetriesPerRequest: null,
+  });
+
+  const worker = new Worker<ScanJobPayload>(
+    SCANS_QUEUE_NAME,
+    async (job: Job<ScanJobPayload>) => {
+      const { scanId, action } = job.data;
+      if (!scanId) {
+        return;
+      }
+
+      if (job.name === 'retry-dojo' || action === 'retry-dojo') {
+        await handleRetryDojo(scanId, config, db, redisPub);
+        return;
+      }
+
+      await handleRunScan(scanId, config, db, docker, redisPub);
+    },
+    {
+      connection: workerConnection,
+      concurrency: config.workerConcurrency,
+    },
+  );
+
+  worker.on('failed', (job, err) => {
+    console.error(
+      `[worker] Job ${job?.id ?? 'unknown'} (${job?.name ?? 'unknown'}) failed:`,
+      err.message,
+    );
+  });
+
+  worker.on('completed', (job) => {
+    console.log(`[worker] Job ${job.id} (${job.name}) completed`);
+  });
+
+  // Periodic orphan container cleanup every 5 minutes
+  const cleanupTimer = setInterval(() => {
+    void cleanupOrphanContainers(docker)
+      .then((count) => {
+        if (count > 0) {
+          console.log(`[worker] Cleaned up ${count} orphan scan container(s)`);
+        }
+      })
+      .catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.error(`[worker] Orphan container cleanup error: ${msg}`);
+      });
+  }, ORPHAN_CLEANUP_INTERVAL_MS);
+  cleanupTimer.unref();
+
+  let shuttingDown = false;
+  const shutdown = async (signal: string): Promise<void> => {
+    if (shuttingDown) {
+      return;
+    }
+    shuttingDown = true;
+    console.log(`[worker] Received ${signal}, shutting down...`);
+    clearInterval(cleanupTimer);
+    await worker.close();
+    workerConnection.disconnect();
+    redisPub.disconnect();
+    await pool.end();
+    process.exit(0);
+  };
+
+  process.on('SIGINT', () => {
+    void shutdown('SIGINT');
+  });
+  process.on('SIGTERM', () => {
+    void shutdown('SIGTERM');
+  });
+
+  console.log(
+    `[worker] Listening on queue "${SCANS_QUEUE_NAME}" (concurrency=${config.workerConcurrency})`,
+  );
+}
+
+void main();

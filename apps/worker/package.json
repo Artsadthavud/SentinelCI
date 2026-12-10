@@ -1,0 +1,24 @@
+{
+  "name": "@scanner/worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@scanner/db": "*",
+    "@scanner/pipeline-core": "*",
+    "@scanner/report-summary": "*",
+    "bullmq": "^5.34.0",
+    "dockerode": "^4.0.2",
+    "drizzle-orm": "^0.38.0",
+    "ioredis": "^5.4.2"
+  },
+  "devDependencies": {
+    "@types/dockerode": "^3.3.34",
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.0"
+  }
+}
