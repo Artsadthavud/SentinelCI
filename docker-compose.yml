@@ -61,9 +61,76 @@ services:
       - scanner_internal
       - scanner_egress
 
+  api:
+    build:
+      context: .
+      dockerfile: infra/docker/api.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      PORT: 4000
+      HOST: 0.0.0.0
+      DATABASE_URL: postgresql://${POSTGRES_USER:-scanner}:${POSTGRES_PASSWORD:-scanner_dev_password}@postgres:5432/${POSTGRES_DB:-gitlab_ci_scanner}
+      REDIS_URL: redis://redis:6379
+      VAULT_MASTER_KEY: ${VAULT_MASTER_KEY:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}
+      JWT_SECRET: ${JWT_SECRET:-change-me-in-production-jwt-secret}
+      DEFECTDOJO_URL: ${DEFECTDOJO_URL:-}
+      DEFECTDOJO_API_TOKEN: ${DEFECTDOJO_API_TOKEN:-}
+    ports:
+      - "4000:4000"
+    networks:
+      - scanner_internal
+      - scanner_egress
+
+  worker:
+    build:
+      context: .
+      dockerfile: infra/docker/worker.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      docker-proxy:
+        condition: service_started
+      egress-proxy:
+        condition: service_started
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-scanner}:${POSTGRES_PASSWORD:-scanner_dev_password}@postgres:5432/${POSTGRES_DB:-gitlab_ci_scanner}
+      REDIS_URL: redis://redis:6379
+      DOCKER_PROXY_HOST: http://docker-proxy:2375
+      EGRESS_PROXY_URL: http://egress-proxy:3128
+      VAULT_MASTER_KEY: ${VAULT_MASTER_KEY:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}
+      ARTIFACTS_DIR: /app/artifacts
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+    volumes:
+      - scanner_artifacts:/app/artifacts
+    networks:
+      - scanner_internal
+      - scanner_egress
+
+  web:
+    build:
+      context: .
+      dockerfile: infra/docker/web.Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4000}
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "3000:3000"
+    networks:
+      - scanner_egress
+
   # Optional local development DefectDojo instance.
   # Production runs DefectDojo on a separate server; spin this up locally with:
-  #   docker compose --profile dev-dojo up -d
+  #   docker compose --profile dev-dojo up -d --build
   defectdojo:
     image: defectdojo/defectdojo-django:latest
     profiles:
@@ -77,9 +144,11 @@ services:
       - "8080:8080"
     networks:
       - scanner_internal
+      - scanner_egress
 
 volumes:
   postgres_data:
+  scanner_artifacts:
 
 networks:
   scanner_internal:
