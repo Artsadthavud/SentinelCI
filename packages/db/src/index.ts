@@ -16,3 +16,4 @@ export type {
 } from './credential-payload.js';
 export { createDb } from './client.js';
 export type { Database } from './client.js';
+export { normalizeRepoUrl, repoUrlMatchKey, extractProjectNameFromUrl } from './repo-url.js';

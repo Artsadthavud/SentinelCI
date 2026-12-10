@@ -9,6 +9,8 @@ import { registerCredentialRoutes } from './routes/credentials.js';
 import { registerTemplateRoutes } from './routes/templates.js';
 import { registerScanRoutes } from './routes/scans.js';
 import { registerSettingsRoutes } from './routes/settings.js';
+import { registerProjectRoutes } from './routes/projects.js';
+import { registerGitRoutes } from './routes/git.js';
 
 export async function buildServer() {
   const config = loadConfig();
@@ -38,6 +40,8 @@ export async function buildServer() {
   await registerCredentialRoutes(app, db, config.masterEncryptionKey);
   await registerTemplateRoutes(app, db, config.masterEncryptionKey);
   await registerScanRoutes(app, db, queueService);
+  await registerProjectRoutes(app, db);
+  await registerGitRoutes(app, db, config.masterEncryptionKey);
   await registerSettingsRoutes(app, db);
 
   app.addHook('onClose', async () => {

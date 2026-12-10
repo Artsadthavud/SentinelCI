@@ -16,6 +16,7 @@ import {
 } from '@scanner/pipeline-core';
 import { authenticate } from './auth.js';
 import {
+  parseCredentialForGit,
   syncTemplatesFromGit,
   validateGitUrl,
   type GitSyncCredentials,
@@ -47,36 +48,6 @@ const validateTemplateSchema = z.object({
 const idParamSchema = z.object({
   id: z.string().uuid(),
 });
-
-function parseCredentialForGit(
-  type: string,
-  decrypted: string,
-): GitSyncCredentials | undefined {
-  if (type !== 'git_pat' && type !== 'git_ssh') {
-    return undefined;
-  }
-
-  try {
-    const parsed = JSON.parse(decrypted) as Record<string, unknown>;
-    if (type === 'git_pat') {
-      return {
-        type: 'git_pat',
-        token: typeof parsed.token === 'string' ? parsed.token : undefined,
-        username: typeof parsed.username === 'string' ? parsed.username : undefined,
-      };
-    }
-    return {
-      type: 'git_ssh',
-      privateKey:
-        typeof parsed.privateKey === 'string' ? parsed.privateKey : undefined,
-    };
-  } catch {
-    if (type === 'git_pat') {
-      return { type: 'git_pat', token: decrypted };
-    }
-    return { type: 'git_ssh', privateKey: decrypted };
-  }
-}
 
 export async function registerTemplateRoutes(
   app: FastifyInstance,

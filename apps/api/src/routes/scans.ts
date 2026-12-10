@@ -3,9 +3,18 @@ import { join, resolve } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { and, desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
-import { credentials, scanFindings, scanJobs, scans, type Database } from '@scanner/db';
+import {
+  credentials,
+  projects,
+  repoUrlMatchKey,
+  scanFindings,
+  scanJobs,
+  scans,
+  type Database,
+} from '@scanner/db';
 import { authenticate } from './auth.js';
 import { validateGitUrl } from '../services/git-sync.js';
+import { ensureProjectForRepo } from '../services/project-resolver.js';
 import type { QueueService } from '../services/queue.js';
 
 const MAX_LOG_BYTES = 512 * 1024;
@@ -20,6 +29,7 @@ const jobLogParamSchema = z.object({
 });
 
 const createScanSchema = z.object({
+  projectId: z.string().uuid().optional().nullable(),
   repoUrl: z.string().min(1),
   branch: z.string().min(1).max(120).default('main'),
   templateId: z.string().uuid().optional().nullable(),
@@ -66,9 +76,38 @@ export async function registerScanRoutes(
         }
       }
 
+      const branch = parsed.data.branch.trim();
+
+      let resolvedProjectId: string | null = null;
+      if (parsed.data.projectId) {
+        const [proj] = await db
+          .select({ id: projects.id, repoUrl: projects.repoUrl })
+          .from(projects)
+          .where(and(eq(projects.id, parsed.data.projectId), eq(projects.createdBy, request.user.id)))
+          .limit(1);
+        if (!proj) {
+          return reply.code(400).send({ error: 'Selected project not found' });
+        }
+        if (repoUrlMatchKey(proj.repoUrl) !== repoUrlMatchKey(safeRepoUrl)) {
+          return reply.code(400).send({
+            error: 'Repository URL does not match the selected project',
+          });
+        }
+        resolvedProjectId = proj.id;
+      } else {
+        // Attach to the user's existing project for this repo, or create one automatically
+        const project = await ensureProjectForRepo(db, request.user.id, {
+          repoUrl: safeRepoUrl,
+          branch,
+          credentialId: parsed.data.credentialId ?? null,
+        });
+        resolvedProjectId = project.id;
+      }
+
       const [created] = await db
         .insert(scans)
         .values({
+          projectId: resolvedProjectId,
           repoUrl: safeRepoUrl,
           branch: parsed.data.branch.trim(),
           templateId: parsed.data.templateId ?? null,

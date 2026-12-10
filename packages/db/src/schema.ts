@@ -1,4 +1,4 @@
-import { integer, jsonb, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { integer, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 
 export type UserRole = 'admin' | 'member';
 export type CredentialType = 'git_pat' | 'git_ssh' | 'scanner_secret';
@@ -67,8 +67,29 @@ export const templates = pgTable('templates', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
+export const projects = pgTable(
+  'projects',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    name: text('name').notNull(),
+    repoUrl: text('repo_url').notNull(),
+    defaultBranch: text('default_branch').notNull().default('main'),
+    defaultTemplateId: uuid('default_template_id').references(() => templates.id, {
+      onDelete: 'set null',
+    }),
+    defaultCredentialId: uuid('default_credential_id').references(() => credentials.id, {
+      onDelete: 'set null',
+    }),
+    createdBy: uuid('created_by').references(() => users.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('projects_user_repo_url_uidx').on(table.createdBy, table.repoUrl)],
+);
+
 export const scans = pgTable('scans', {
   id: uuid('id').defaultRandom().primaryKey(),
+  projectId: uuid('project_id').references(() => projects.id, { onDelete: 'set null' }),
   repoUrl: text('repo_url').notNull(),
   branch: text('branch').notNull(),
   commitSha: text('commit_sha'),

@@ -66,6 +66,7 @@ export interface ScanSummaryCounts {
 
 export interface ScanRecord {
   id: string;
+  projectId?: string | null;
   repoUrl: string;
   branch: string;
   commitSha: string | null;
@@ -106,6 +107,31 @@ export interface ScanFindingRecord {
   line: number | null;
   ruleId: string | null;
   description: string | null;
+}
+
+export interface ProjectLatestScan {
+  id: string;
+  projectId: string | null;
+  branch: string;
+  status: string;
+  summaryCountsJson: ScanSummaryCounts | null;
+  createdAt: string;
+}
+
+export interface ProjectRecord {
+  id: string;
+  name: string;
+  repoUrl: string;
+  defaultBranch: string;
+  defaultTemplateId: string | null;
+  defaultCredentialId: string | null;
+  defaultTemplateName?: string | null;
+  defaultCredentialName?: string | null;
+  scanCount?: number;
+  latestScan?: ProjectLatestScan | null;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface ResourceLimitsConfig {
@@ -281,6 +307,7 @@ export const api = {
     }>(`/api/scans/${encodeURIComponent(id)}/jobs/${encodeURIComponent(jobName)}/logs`);
   },
   createScan(payload: {
+    projectId?: string | null;
     repoUrl: string;
     branch: string;
     templateId?: string | null;
@@ -408,6 +435,57 @@ export const api = {
   },
   deleteCredential(id: string) {
     return apiFetch<void>(`/api/credentials/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  // Git
+  listRemoteBranches(repoUrl: string, credentialId?: string | null) {
+    const params = new URLSearchParams({ repoUrl });
+    if (credentialId) {
+      params.set('credentialId', credentialId);
+    }
+    return apiFetch<{ branches: string[] }>(`/api/git/branches?${params.toString()}`);
+  },
+
+  // Projects
+  listProjects() {
+    return apiFetch<{ projects: ProjectRecord[] }>('/api/projects');
+  },
+  getProject(id: string) {
+    return apiFetch<{ project: ProjectRecord; scans: ScanRecord[] }>(
+      `/api/projects/${encodeURIComponent(id)}`,
+    );
+  },
+  createProject(payload: {
+    name?: string;
+    repoUrl: string;
+    defaultBranch?: string;
+    defaultTemplateId?: string | null;
+    defaultCredentialId?: string | null;
+  }) {
+    return apiFetch<{ project: ProjectRecord }>('/api/projects', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  updateProject(
+    id: string,
+    payload: {
+      name?: string;
+      repoUrl?: string;
+      defaultBranch?: string;
+      defaultTemplateId?: string | null;
+      defaultCredentialId?: string | null;
+    },
+  ) {
+    return apiFetch<{ project: ProjectRecord }>(`/api/projects/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+  deleteProject(id: string) {
+    return apiFetch<void>(`/api/projects/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
   },

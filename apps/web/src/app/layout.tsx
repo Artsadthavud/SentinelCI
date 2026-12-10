@@ -11,6 +11,7 @@ export const metadata: Metadata = {
 
 const navItems = [
   { href: '/', label: 'Dashboard', badge: 'Overview' },
+  { href: '/projects', label: 'Projects', badge: 'Repos' },
   { href: '/scans/new', label: 'New Scan', badge: 'Launch' },
   { href: '/templates', label: 'Templates', badge: 'YAML' },
   { href: '/settings', label: 'Settings', badge: 'Admin' },

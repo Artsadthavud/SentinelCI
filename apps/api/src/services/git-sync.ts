@@ -58,6 +58,126 @@ function buildAuthenticatedUrl(gitUrl: string, creds?: GitSyncCredentials): stri
   return parsed.toString();
 }
 
+/**
+ * Replace every occurrence of the given secrets (raw and URL-encoded) with [MASKED].
+ * Used on git error output, which can echo the authenticated clone URL or token.
+ */
+export function redactSecrets(
+  text: string,
+  secrets: Array<string | null | undefined>,
+): string {
+  const candidates = secrets
+    .filter((s): s is string => typeof s === 'string' && s.length > 0)
+    .flatMap((s) => [s, encodeURIComponent(s)]);
+
+  // Longest first so a full URL is masked before its embedded token.
+  candidates.sort((a, b) => b.length - a.length);
+
+  let result = text;
+  for (const secret of candidates) {
+    result = result.split(secret).join('[MASKED]');
+  }
+  return result;
+}
+
+export function parseCredentialForGit(
+  type: string,
+  decrypted: string,
+): GitSyncCredentials | undefined {
+  if (type !== 'git_pat' && type !== 'git_ssh') {
+    return undefined;
+  }
+
+  try {
+    const parsed = JSON.parse(decrypted) as Record<string, unknown>;
+    if (type === 'git_pat') {
+      return {
+        type: 'git_pat',
+        token: typeof parsed.token === 'string' ? parsed.token : undefined,
+        username: typeof parsed.username === 'string' ? parsed.username : undefined,
+      };
+    }
+    return {
+      type: 'git_ssh',
+      privateKey:
+        typeof parsed.privateKey === 'string' ? parsed.privateKey : undefined,
+    };
+  } catch {
+    if (type === 'git_pat') {
+      return { type: 'git_pat', token: decrypted };
+    }
+    return { type: 'git_ssh', privateKey: decrypted };
+  }
+}
+
+/**
+ * Parse `git ls-remote --heads` output into a unique, sorted list of branch names.
+ * `main` and `master` are placed first because they are the most common defaults.
+ */
+export function parseLsRemoteHeads(stdout: string): string[] {
+  const names = new Set<string>();
+  for (const line of stdout.split('\n')) {
+    const match = line.trim().match(/^[0-9a-f]{40,64}\s+refs\/heads\/(.+)$/i);
+    if (match) {
+      names.add(match[1]);
+    }
+  }
+
+  const priority = ['main', 'master'];
+  const rank = (name: string) => {
+    const idx = priority.indexOf(name);
+    return idx === -1 ? priority.length : idx;
+  };
+
+  return Array.from(names).sort((a, b) => {
+    const diff = rank(a) - rank(b);
+    if (diff !== 0) {
+      return diff;
+    }
+    return a.localeCompare(b);
+  });
+}
+
+/**
+ * List remote branch names for a repository without cloning it.
+ * Raw git output is never surfaced because it can contain the authenticated URL / token.
+ */
+export async function listRemoteBranches(options: {
+  gitUrl: string;
+  credentials?: GitSyncCredentials;
+}): Promise<string[]> {
+  const safeUrl = validateGitUrl(options.gitUrl);
+  const workDir = await mkdtemp(join(tmpdir(), 'scanner-branches-'));
+
+  try {
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      GIT_TERMINAL_PROMPT: '0',
+    };
+
+    if (options.credentials?.type === 'git_ssh' && options.credentials.privateKey) {
+      const keyPath = join(workDir, 'id_key');
+      await writeFile(keyPath, options.credentials.privateKey, { mode: 0o600 });
+      env.GIT_SSH_COMMAND = `ssh -i "${keyPath}" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new`;
+    }
+
+    const remoteUrl = buildAuthenticatedUrl(safeUrl, options.credentials);
+
+    try {
+      const { stdout } = await execFileAsync(
+        'git',
+        ['ls-remote', '--heads', remoteUrl],
+        { env, timeout: 30_000, maxBuffer: 1024 * 1024 },
+      );
+      return parseLsRemoteHeads(stdout);
+    } catch {
+      throw new Error('Failed to list branches: check the repository URL and credential');
+    }
+  } finally {
+    await rm(workDir, { recursive: true, force: true });
+  }
+}
+
 async function walkYamlFiles(rootDir: string, currentDir: string): Promise<string[]> {
   const entries = await readdir(currentDir, { withFileTypes: true });
   const results: string[] = [];
@@ -109,21 +229,35 @@ export async function syncTemplatesFromGit(options: {
 
     const cloneUrl = buildAuthenticatedUrl(safeUrl, options.credentials);
 
-    await execFileAsync(
-      'git',
-      [
-        'clone',
-        '--depth',
-        '1',
-        '--no-recurse-submodules',
-        '--branch',
-        branch,
-        '--',
-        cloneUrl,
-        repoDir,
-      ],
-      { env, timeout: 60_000 },
-    );
+    try {
+      await execFileAsync(
+        'git',
+        [
+          'clone',
+          '--depth',
+          '1',
+          '--no-recurse-submodules',
+          '--branch',
+          branch,
+          '--',
+          cloneUrl,
+          repoDir,
+        ],
+        { env, timeout: 60_000 },
+      );
+    } catch (err) {
+      // execFile errors contain the full command line (incl. the PAT in the clone URL)
+      // and git stderr, so mask every credential before the message leaves this function.
+      const raw = err instanceof Error ? err.message : String(err);
+      throw new Error(
+        `Failed to clone template repository: ${redactSecrets(raw, [
+          cloneUrl,
+          safeUrl,
+          options.credentials?.token,
+          options.credentials?.privateKey,
+        ])}`,
+      );
+    }
 
     const { stdout: shaOut } = await execFileAsync('git', ['rev-parse', 'HEAD'], {
       cwd: repoDir,

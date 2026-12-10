@@ -7,10 +7,12 @@ import {
   api,
   ApiError,
   type CredentialRecord,
+  type ProjectRecord,
   type TemplateRecord,
   type TemplateValidationResponse,
 } from '@/lib/api';
 import { YamlEditor } from '@/components/YamlEditor';
+import { BranchPicker } from '@/components/BranchPicker';
 
 const DEFAULT_OVERRIDE_YAML = `stages:
   - test
@@ -25,6 +27,7 @@ semgrep-sast:
 export default function NewScanPage() {
   const router = useRouter();
 
+  const [projectId, setProjectId] = useState<string | null>(null);
   const [repoUrl, setRepoUrl] = useState('');
   const [branch, setBranch] = useState('main');
   const [credentialId, setCredentialId] = useState('');
@@ -34,6 +37,7 @@ export default function NewScanPage() {
 
   const [credentials, setCredentials] = useState<CredentialRecord[]>([]);
   const [templates, setTemplates] = useState<TemplateRecord[]>([]);
+  const [projects, setProjects] = useState<ProjectRecord[]>([]);
   const [loadingMeta, setLoadingMeta] = useState(true);
   const [unauthorized, setUnauthorized] = useState(false);
 
@@ -48,17 +52,47 @@ export default function NewScanPage() {
     async function loadData() {
       setLoadingMeta(true);
       try {
-        const [credRes, tmplRes] = await Promise.all([
+        const [credRes, tmplRes, projRes] = await Promise.all([
           api.listCredentials(),
           api.listTemplates(),
+          api.listProjects().catch(() => ({ projects: [] as ProjectRecord[] })),
         ]);
         if (!active) return;
         setCredentials(credRes.credentials);
         setTemplates(tmplRes.templates);
+        setProjects(projRes.projects);
 
-        // Prefill form from a previous scan (?from=<scanId>) for "สแกนอีกครั้ง"
-        const fromScanId = new URLSearchParams(window.location.search).get('from');
-        if (fromScanId) {
+        const searchParams = new URLSearchParams(window.location.search);
+        const fromScanId = searchParams.get('from');
+        const fromProjectId = searchParams.get('projectId');
+
+        if (fromProjectId) {
+          try {
+            const { project } = await api.getProject(fromProjectId);
+            if (!active) return;
+            setProjectId(project.id);
+            setRepoUrl(project.repoUrl);
+            setBranch(project.defaultBranch || 'main');
+            if (
+              project.defaultCredentialId &&
+              credRes.credentials.some((c) => c.id === project.defaultCredentialId)
+            ) {
+              setCredentialId(project.defaultCredentialId);
+            }
+            if (
+              project.defaultTemplateId &&
+              tmplRes.templates.some((t) => t.id === project.defaultTemplateId)
+            ) {
+              setSelectedTemplateId(project.defaultTemplateId);
+            }
+            setPrefillNotice(
+              `กรอกค่าเริ่มต้นจากโปรเจกต์ "${project.name}" ให้แล้ว ตรวจสอบก่อนกด Start Scan`,
+            );
+          } catch (err) {
+            if (!active) return;
+            setError(err instanceof Error ? err.message : 'ไม่สามารถโหลดข้อมูลโปรเจกต์ได้');
+          }
+        } else if (fromScanId) {
           try {
             const prev = await api.getScan(fromScanId);
             if (!active) return;
@@ -122,6 +156,31 @@ export default function NewScanPage() {
     ? yamlOverride
     : (selectedTemplate?.yamlContent ?? '');
 
+  function handleProjectSelect(nextId: string) {
+    setValidation(null);
+    if (!nextId) {
+      setProjectId(null);
+      return;
+    }
+    const project = projects.find((p) => p.id === nextId);
+    if (!project) return;
+    setProjectId(project.id);
+    setRepoUrl(project.repoUrl);
+    setBranch(project.defaultBranch || 'main');
+    setCredentialId(
+      project.defaultCredentialId &&
+        credentials.some((c) => c.id === project.defaultCredentialId)
+        ? project.defaultCredentialId
+        : '',
+    );
+    setSelectedTemplateId(
+      project.defaultTemplateId && templates.some((t) => t.id === project.defaultTemplateId)
+        ? project.defaultTemplateId
+        : '',
+    );
+    setPrefillNotice(`กรอกค่าเริ่มต้นจากโปรเจกต์ "${project.name}" ให้แล้ว ตรวจสอบก่อนกด Start Scan`);
+  }
+
   async function handleValidatePreview() {
     if (!activeYamlForPreview.trim()) {
       setValidation({
@@ -165,6 +224,7 @@ export default function NewScanPage() {
       }
 
       const res = await api.createScan({
+        projectId,
         repoUrl: repoUrl.trim(),
         branch: branch.trim() || 'main',
         templateId: templateIdToUse,
@@ -224,6 +284,25 @@ export default function NewScanPage() {
             Target Repository
           </h2>
 
+          <div>
+            <label className="mb-1.5 block text-xs font-medium text-slate-300">
+              โปรเจกต์ (ไม่บังคับ — เลือกเพื่อกรอกค่าเริ่มต้นให้อัตโนมัติ)
+            </label>
+            <select
+              value={projectId ?? ''}
+              onChange={(e) => handleProjectSelect(e.target.value)}
+              disabled={loadingMeta}
+              className="w-full rounded-md border border-slate-700 bg-surface-950 px-3 py-2 text-sm text-white focus:border-cyan-500 focus:outline-none"
+            >
+              <option value="">— ไม่เลือก (ระบบจับคู่ตาม URL ให้เอง) —</option>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} ({p.repoUrl})
+                </option>
+              ))}
+            </select>
+          </div>
+
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
             <div className="md:col-span-2">
               <label className="mb-1.5 block text-xs font-medium text-slate-300">
@@ -234,20 +313,29 @@ export default function NewScanPage() {
                 required
                 placeholder="https://gitlab.example.com/group/project.git"
                 value={repoUrl}
-                onChange={(e) => setRepoUrl(e.target.value)}
+                onChange={(e) => {
+                  setRepoUrl(e.target.value);
+                  // Editing the URL by hand detaches the selected project; the server re-matches by URL
+                  setProjectId(null);
+                  setPrefillNotice(null);
+                }}
                 className="w-full rounded-md border border-slate-700 bg-surface-950 px-3 py-2 font-mono text-sm text-white placeholder-slate-500 focus:border-cyan-500 focus:outline-none"
               />
+              {!projectId && repoUrl.trim() && (
+                <p className="mt-1.5 text-[11px] leading-relaxed text-slate-400">
+                  ถ้า URL นี้ตรงกับโปรเจกต์ที่มีอยู่ ระบบจะผูกการสแกนกับโปรเจกต์นั้นให้อัตโนมัติ
+                  มิฉะนั้นระบบจะสร้างโปรเจกต์ใหม่จาก URL นี้ตอนกด Start Scan
+                </p>
+              )}
             </div>
 
             <div>
               <label className="mb-1.5 block text-xs font-medium text-slate-300">Branch</label>
-              <input
-                type="text"
-                required
-                placeholder="main"
+              <BranchPicker
+                repoUrl={repoUrl}
+                credentialId={credentialId}
                 value={branch}
-                onChange={(e) => setBranch(e.target.value)}
-                className="w-full rounded-md border border-slate-700 bg-surface-950 px-3 py-2 font-mono text-sm text-white placeholder-slate-500 focus:border-cyan-500 focus:outline-none"
+                onChange={setBranch}
               />
             </div>
           </div>
