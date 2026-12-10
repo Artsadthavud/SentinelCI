@@ -9,6 +9,7 @@
 | ข้อ | หัวข้อ | ขนาด | สถานะ |
 |---|---|---|---|
 | [007](./007-sonarqube-results-to-defectdojo.md) | ส่งผล SonarQube เข้า DefectDojo อัตโนมัติผ่าน Pipeline (จาก `sonarqube-issues.json`) | M | เปิด — เลือกแนวทาง A (Generic Findings Import) แล้ว พร้อมเริ่มทำใน session ใหม่ |
+| [008](./008-engagement-report-export.md) | ดาวน์โหลดรายงานระดับ Engagement หลายรูปแบบ (CSV / Excel / HTML / PDF / JSON) จาก SentinelCI | M | เปิด — พร้อมออกแบบและเริ่มทำใน session ใหม่ |
 
 ## จอดไว้ (Parked)
 | ข้อ | หัวข้อ | เหตุผล |
