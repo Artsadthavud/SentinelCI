@@ -8,6 +8,7 @@ export interface AppConfig {
   jwtSecret: string;
   masterEncryptionKey: string;
   corsOrigin: string;
+  egressAllowlistFile: string;
 }
 
 export function loadConfig(): AppConfig {
@@ -26,5 +27,6 @@ export function loadConfig(): AppConfig {
     jwtSecret: process.env.JWT_SECRET ?? 'dev-jwt-secret-change-in-production',
     masterEncryptionKey: resolveVaultMasterKey(process.env),
     corsOrigin: process.env.CORS_ORIGIN ?? '*',
+    egressAllowlistFile: process.env.EGRESS_ALLOWLIST_FILE ?? '',
   };
 }

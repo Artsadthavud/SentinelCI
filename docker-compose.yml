@@ -55,8 +55,11 @@ services:
   egress-proxy:
     image: ubuntu/squid:5.2-22.04_beta
     restart: unless-stopped
+    entrypoint: ["/bin/sh", "/usr/local/bin/egress-entrypoint.sh"]
     volumes:
       - ./infra/egress-proxy/squid.conf:/etc/squid/squid.conf:ro
+      - ./infra/egress-proxy/entrypoint.sh:/usr/local/bin/egress-entrypoint.sh:ro
+      - egress_dynamic:/etc/squid/dynamic:ro
     networks:
       - scanner_internal
       - scanner_egress
@@ -81,8 +84,10 @@ services:
       DEFECTDOJO_URL: ${DEFECTDOJO_URL:-}
       DEFECTDOJO_API_TOKEN: ${DEFECTDOJO_API_TOKEN:-}
       ARTIFACTS_DIR: /app/artifacts
+      EGRESS_ALLOWLIST_FILE: /etc/squid/dynamic/allowed-domains.txt
     volumes:
       - scanner_artifacts:/app/artifacts:ro
+      - egress_dynamic:/etc/squid/dynamic:rw
     ports:
       - "4000:4000"
     networks:
@@ -243,6 +248,7 @@ volumes:
   postgres_data:
   scanner_artifacts:
   scanner_workspaces:
+  egress_dynamic:
   defectdojo_postgres_data:
   sonarqube_data:
   sonarqube_extensions:

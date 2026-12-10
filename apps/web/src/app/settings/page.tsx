@@ -344,15 +344,21 @@ export default function SettingsPage() {
 
                 <div>
                   <label className="mb-1.5 block text-xs font-medium text-slate-300">
-                    Egress Allowlist (one host/CIDR per line)
+                    Egress Allowlist (one domain per line)
                   </label>
                   <textarea
                     rows={5}
                     value={egressAllowlistText}
                     onChange={(e) => setEgressAllowlistText(e.target.value)}
-                    placeholder={'registry.npmjs.org\ngithub.com\ndefectdojo.internal'}
+                    placeholder={'.semgrep.dev\nregistry.npmjs.org\ngithub.com'}
                     className="w-full rounded-md border border-slate-700 bg-surface-950 p-3 font-mono text-xs text-white placeholder-slate-500 focus:border-cyan-500 focus:outline-none"
                   />
+                  <p className="mt-1.5 text-[11px] text-slate-400">
+                    Changes sync automatically to <code className="text-slate-300">egress-proxy</code>{' '}
+                    (Squid) within ~3–5 seconds after saving — no container restart required. Leave
+                    empty to use default scanner registries. IP addresses and bare wildcards are
+                    blocked.
+                  </p>
                 </div>
               </div>
 

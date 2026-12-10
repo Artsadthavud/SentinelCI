@@ -9,7 +9,7 @@ import { registerCredentialRoutes } from './routes/credentials.js';
 import { registerTemplateRoutes } from './routes/templates.js';
 import { registerScanRoutes } from './routes/scans.js';
 import { registerScanArtifactRoutes } from './routes/scan-artifacts.js';
-import { registerSettingsRoutes } from './routes/settings.js';
+import { registerSettingsRoutes, syncEgressAllowlistFromDb } from './routes/settings.js';
 import { registerProjectRoutes } from './routes/projects.js';
 import { registerGitRoutes } from './routes/git.js';
 
@@ -44,7 +44,8 @@ export async function buildServer() {
   await registerScanArtifactRoutes(app, db);
   await registerProjectRoutes(app, db);
   await registerGitRoutes(app, db, config.masterEncryptionKey);
-  await registerSettingsRoutes(app, db);
+  await registerSettingsRoutes(app, db, config.egressAllowlistFile);
+  await syncEgressAllowlistFromDb(db, config.egressAllowlistFile, app.log);
 
   app.addHook('onClose', async () => {
     await queueService.close();

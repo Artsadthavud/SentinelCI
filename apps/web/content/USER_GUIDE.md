@@ -10,6 +10,10 @@
 2. **สมัครสมาชิก / เข้าสู่ระบบ** ด้วย Email และ Password ของคุณ
    - ผู้ใช้คนแรกของระบบจะได้รับสิทธิ์ **Admin** อัตโนมัติ (สามารถจัดการ Policy, Allowlist และเชื่อมต่อ DefectDojo ได้)
    - ผู้ใช้คนถัดไปจะเป็น **Member** (สามารถเพิ่ม Credential ของทีม, จัดการ Template และสั่งสแกนได้)
+3. **การตั้งค่า Egress Allowlist (สำหรับ Admin):**
+   - ในส่วน **Security Policy & Execution Limits** → **Egress Allowlist** สามารถระบุโดเมนภายนอกที่อนุญาตให้ Job Container ออกไปเชื่อมต่อได้ (บรรทัดละ 1 โดเมน เช่น `.semgrep.dev`, `registry.npmjs.org`, `github.com`)
+   - เมื่อกดบันทึก ระบบจะตรวจสอบรูปแบบโดเมน (ปฏิเสธ IP Address, CIDR, `localhost` และ Wildcard `*`) แล้วซิงก์ไปยัง `egress-proxy` (Squid) อัตโนมัติภายในประมาณ **3–5 วินาที** โดยไม่ต้อง restart container
+   - หากเว้นว่างไว้ ระบบจะใช้รายการโดเมนเริ่มต้นของเครื่องมือสแกน (`.semgrep.dev`, `.aquasecurity.github.io`, `ghcr.io`, `pkg-containers.githubusercontent.com`, `mirror.gcr.io`, `registry.npmjs.org`)
 
 ---
 
