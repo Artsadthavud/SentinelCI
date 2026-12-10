@@ -8,8 +8,8 @@
 ## คิวเปิด (Open)
 | ข้อ | หัวข้อ | ขนาด | สถานะ |
 |---|---|---|---|
-| — | *(ว่าง)* | — | — |
 | [008](./008-engagement-report-export.md) | ดาวน์โหลดรายงานระดับ Engagement หลายรูปแบบ (CSV / Excel / HTML / PDF / JSON) จาก SentinelCI | M | เปิด — พร้อมออกแบบและเริ่มทำใน session ใหม่ |
+| [009](./009-project-groups-and-git-repo-import.md) | Project Groups และนำเข้า Repository จาก Git Provider ด้วย Personal Access Token | L | เปิด — พร้อมออกแบบและเริ่มทำใน session ใหม่ |
 
 ## จอดไว้ (Parked)
 | ข้อ | หัวข้อ | เหตุผล |
