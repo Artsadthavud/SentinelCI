@@ -1,0 +1,245 @@
+# คู่มือการติดตั้งและ Deploy (SentinelCI)
+
+เอกสารนี้สำหรับทีมผู้ดูแลระบบที่จะติดตั้งและนำ SentinelCI ขึ้นใช้งานจริงบนเซิร์ฟเวอร์ ถ้าต้องการคู่มือการใช้งานสำหรับผู้ใช้ปลายทาง ให้ดูที่หน้า `/guide` ในเว็บแอป (ไฟล์ `apps/web/content/USER_GUIDE.md`)
+
+---
+
+## 1. ภาพรวมระบบ
+
+ระบบทั้งหมดรันเป็น Docker Compose ประกอบด้วยบริการต่อไปนี้
+
+| บริการ | หน้าที่ | พอร์ตบน Host (ค่าเริ่มต้น) |
+|---|---|---|
+| `web` | หน้าเว็บ Next.js | `3010` (แมปจาก 3000 ใน container) |
+| `api` | REST API + SSE Live Logs (Fastify) | `4000` |
+| `worker` | BullMQ Worker รันงานสแกนใน Job Container | ไม่เปิด |
+| `postgres` | ฐานข้อมูล PostgreSQL 16 | `5432` |
+| `redis` | คิวงานและ Pub/Sub ของ Live Logs | `6379` |
+| `docker-proxy` | Docker Socket Proxy (ให้ worker คุย Docker โดยจำกัดสิทธิ์) | `127.0.0.1:2375` |
+| `egress-proxy` | Squid Allowlist Proxy ควบคุมโดเมนที่งานสแกนออกไปได้ | ไม่เปิด |
+
+Profile เสริมสำหรับทดสอบบนเครื่องเดียว (ไม่ใช้ใน Production):
+- `dev-dojo` เปิด DefectDojo ในเครื่อง (พอร์ต `8081`)
+- `dev-sonar` เปิด SonarQube Community ในเครื่อง (พอร์ต `9000`)
+
+Production ควรใช้ DefectDojo และ SonarQube ที่มีอยู่แล้วบนเซิร์ฟเวอร์อื่น และตั้งค่า URL ผ่าน `.env`
+
+---
+
+## 2. ความต้องการของระบบ
+
+- **ระบบปฏิบัติการ:** Linux (แนะนำ Ubuntu 22.04/24.04 หรือ Debian 12) เพราะ `docker-proxy` ต้องเข้าถึง `/var/run/docker.sock` โดยตรง การรันบน Docker Desktop ของ Windows/macOS ใช้ได้เฉพาะเพื่อทดสอบ
+- **Docker Engine** 24 ขึ้นไป และ **Docker Compose v2** (คำสั่ง `docker compose`)
+- **Git**
+- **ทรัพยากรขั้นต่ำ (ประมาณการ):** CPU 4 คอร์, RAM 8 GB, พื้นที่ดิสก์ 40 GB ขึ้นไป (งานสแกนและ Artifact ใช้พื้นที่เพิ่มตามการใช้งาน)
+- **พอร์ตที่ต้องเปิดจากภายนอก:** `80`/`443` (ผ่าน Reverse Proxy) เท่านั้น ส่วนพอร์ตอื่นควรปิดหรือจำกัดเฉพาะเครือข่ายภายใน
+
+ตรวจสอบเวอร์ชันก่อนเริ่ม
+
+```bash
+docker --version
+docker compose version
+git --version
+```
+
+---
+
+## 3. ดึงโค้ดลงเซิร์ฟเวอร์
+
+```bash
+git clone https://github.com/Tichakon/SentinelCI.git security
+cd security
+```
+
+> **สำคัญ:** ควร clone ลงโฟลเดอร์ชื่อ `security` หรือกำหนดค่า `JOB_NETWORK_NAME` และ `WORKSPACE_VOLUME_NAME` ตามชื่อโปรเจกต์ Compose ที่ได้ (ดูหัวข้อ 4) เพราะค่าเริ่มต้นของ worker ตั้งชื่อเครือข่ายและ volume ไว้เป็น `security_...` และ Docker จะใช้ชื่อโฟลเดอร์เป็น prefix ของชื่อ network/volume
+
+---
+
+## 4. ตั้งค่าไฟล์ `.env`
+
+Docker Compose อ่านไฟล์ `.env` ที่รากโปรเจกต์โดยอัตโนมัติ เริ่มจากคัดลอกตัวอย่างก่อน
+
+```bash
+cp .env.example .env
+```
+
+ตัวแปรที่ **ต้องเปลี่ยนก่อน Production** (ค่าในตัวอย่างและค่าเริ่มต้นใน `docker-compose.yml` เป็นค่าสำหรับทดสอบเท่านั้น)
+
+| ตัวแปร | ความหมาย | วิธีสร้าง/ตั้งค่า |
+|---|---|---|
+| `VAULT_MASTER_KEY` | คีย์หลักของ Credential Vault (AES-256-GCM) ใช้เข้ารหัส Git PAT/SSH Key | `openssl rand -hex 32` ห้ามเปลี่ยนภายหลังโดยไม่ย้ายข้อมูล เพราะข้อมูลที่เข้ารหัสไว้จะถอดไม่ได้ |
+| `JWT_SECRET` | คีย์ลงนาม JWT | `openssl rand -base64 48` |
+| `POSTGRES_PASSWORD` | รหัสผ่าน PostgreSQL | ตั้งรหัสที่เดายาก และอัปเดต `DATABASE_URL` ให้ตรงกัน |
+| `DATABASE_URL` | ใช้โดยเครื่องมือภายนอกและสคริปต์ที่รันบนโฮสต์ | ต้องตรงกับ `POSTGRES_*` |
+
+ตัวแปรที่ต้องตั้งตามสภาพแวดล้อม
+
+| ตัวแปร | ค่าเริ่มต้น | คำอธิบาย |
+|---|---|---|
+| `WEB_PORT` | `3010` | พอร์ต Host ของหน้าเว็บ |
+| `NEXT_PUBLIC_API_URL` | `http://localhost:4000` | URL ที่ **เบราว์เซอร์ผู้ใช้** เรียก API ได้ เช่น `https://api.example.com` ค่านี้ถูกฝังตอน build ของ `web` ต้อง build ใหม่ทุกครั้งที่เปลี่ยน |
+| `DEFECTDOJO_URL` | ว่าง | URL ของ DefectDojo สำหรับ API ที่ใช้ส่งผลสแกน เช่น `https://dojo.example.com` |
+| `DEFECTDOJO_API_TOKEN` | ว่าง | API Token ของ DefectDojo (เป็นความลับ ห้าม commit) |
+| `DEFECTDOJO_PUBLIC_URL` | `http://localhost:8081` | URL ที่ผู้ใช้เปิดดู DefectDojo ได้ ใช้สร้างลิงก์ในหน้าเว็บ |
+| `SONARQUBE_PUBLIC_URL` | `http://localhost:9000` | URL ที่ผู้ใช้เปิดดู SonarQube ได้ |
+| `WORKER_CONCURRENCY` | `2` | จำนวนงานสแกนที่รันพร้อมกันต่อ worker ปรับตาม CPU/RAM |
+| `JOB_NETWORK_NAME` | `security_scanner_internal` | ชื่อ Docker network ที่ Job Container ใช้ ต้องเป็น `<ชื่อโปรเจกต์>_scanner_internal` |
+| `WORKSPACE_VOLUME_NAME` | `security_scanner_workspaces` | ชื่อ Docker volume ของ workspace ต้องเป็น `<ชื่อโปรเจกต์>_scanner_workspaces` |
+| `DD_*`, `DEFECTDOJO_PORT` | ค่าทดสอบ | ใช้เฉพาะ profile `dev-dojo` |
+| `SONARQUBE_PORT` | `9000` | ใช้เฉพาะ profile `dev-sonar` |
+
+ชื่อโปรเจกต์ Compose คือชื่อโฟลเดอร์ (ถ้าไม่ได้ตั้งค่าเอง) ตรวจด้วยคำสั่ง
+
+```bash
+docker compose config --format json | grep '"name"' | head -1
+```
+
+ถ้าชื่อไม่ใช่ `security` ให้ตั้งใน `.env` เช่น ถ้าชื่อโปรเจกต์คือ `sentinel`
+
+```env
+JOB_NETWORK_NAME=sentinel_scanner_internal
+WORKSPACE_VOLUME_NAME=sentinel_scanner_workspaces
+```
+
+> **หมายเหตุ:** `.env.example` ยังมี `DEFECTDOJO_URL=http://localhost:8080` ซึ่งไม่ตรงกับพอร์ตของ profile `dev-dojo` (`8081`) และ `SONAR_HOST_URL` ไม่ได้ถูกส่งผ่าน `docker-compose.yml` ค่า URL จริงของ SonarQube ที่ worker ใช้คือ `SONARQUBE_PUBLIC_URL` ควรตรวจค่าให้ตรงกับระบบจริงก่อนใช้งาน
+
+---
+
+## 5. Build และเริ่มระบบ
+
+```bash
+docker compose up -d --build
+```
+
+ตรวจสถานะ
+
+```bash
+docker compose ps
+docker compose logs -f api worker
+```
+
+บริการ `api`, `worker`, `web` ควรอยู่สถานะ `running` และ `postgres`, `redis` ควรผ่าน healthcheck
+
+---
+
+## 6. สร้างตารางฐานข้อมูล (ต้องทำเองทุกครั้งที่ติดตั้งหรืออัปเดต schema)
+
+ระบบ **ไม่มี migration อัตโนมัติตอนเริ่ม** ต้องรันคำสั่งนี้หลัง `api` ทำงานแล้ว
+
+```bash
+docker compose exec -T -w /app/packages/db api npx drizzle-kit push --force
+```
+
+ถ้าคำสั่งรันสำเร็จ ให้เริ่ม `api` ใหม่หนึ่งครั้งเพื่อให้โค้ดอ่านตารางใหม่
+
+```bash
+docker compose restart api worker
+```
+
+---
+
+## 7. ตรวจสอบการติดตั้ง
+
+```bash
+# API ตอบสนอง (ควรได้ JSON ที่มี "status":"ok")
+curl -s http://localhost:4000/api/health
+
+# หน้าเว็บเปิดได้
+curl -sI http://localhost:3010 | head -1
+
+# คู่มือผู้ใช้
+curl -sI http://localhost:3010/guide | head -1
+```
+
+จากนั้นเปิดเบราว์เซอร์ที่ `http://<ip-หรือโดเมนของเซิร์ฟเวอร์>:3010` แล้วลองสร้างบัญชีและเข้าสู่ระบบ
+
+---
+
+## 8. ตั้งค่า HTTPS และ Reverse Proxy (แนะนำสำหรับ Production)
+
+ให้ Reverse Proxy (เช่น Caddy, Nginx, Traefik) รับ HTTPS ที่ `80`/`443` แล้วส่งต่อไปยัง:
+- `web` ที่ `127.0.0.1:3010` สำหรับโดเมนหลัก เช่น `sentinel.example.com`
+- `api` ที่ `127.0.0.1:4000` สำหรับโดเมน API เช่น `api.sentinel.example.com`
+
+หลังตั้งโดเมนแล้ว ให้แก้ `.env` ดังนี้และ build `web` ใหม่
+
+```env
+NEXT_PUBLIC_API_URL=https://api.sentinel.example.com
+```
+
+```bash
+docker compose up -d --build web
+```
+
+**ข้อแนะนำด้านความปลอดภัยสำหรับ Production**
+- แก้ `docker-compose.yml` ให้ `postgres` และ `redis` ไม่เปิดพอร์ตออกนอกเครื่อง (ลบส่วน `ports:` ของสองบริการนี้) เพราะค่าเริ่มต้นเปิด `5432` และ `6379` ไว้บน Host
+- ตั้งค่า Firewall ให้เปิดเฉพาะ `80`, `443` และ SSH ที่จำกัด IP ได้
+- `docker-proxy` ต้องมีสิทธิ์ `privileged` และ mount Docker socket ห้ามเปิดสิทธิ์ `EXEC`, `SWARM`, `SECRETS`, `BUILD` เพิ่มโดยไม่ได้รับอนุมัติจากผู้ดูแลความปลอดภัย
+- ห้ามเปลี่ยนค่าความปลอดภัยของ Job Container (`Privileged: false`, `CapDrop: ['ALL']`, `no-new-privileges`, `ReadonlyRootfs`, Egress Allowlist) ไม่ว่ากรณีใด
+- เก็บไฟล์ `.env` ไว้เฉพาะผู้ดูแล ห้าม commit และห้ามส่งทาง Chat หรือ Log
+
+---
+
+## 9. อัปเดตระบบเวอร์ชันใหม่
+
+```bash
+cd security
+git pull origin main
+docker compose up -d --build
+docker compose exec -T -w /app/packages/db api npx drizzle-kit push --force
+docker compose restart api worker
+```
+
+ถ้าเปลี่ยน `NEXT_PUBLIC_API_URL` ให้ build `web` ใหม่ด้วยเสมอ (ดูหัวข้อ 8)
+
+---
+
+## 10. สำรองข้อมูล (Backup)
+
+ข้อมูลสำคัญอยู่ใน Docker volume ต่อไปนี้
+
+| Volume | ข้อมูล |
+|---|---|
+| `postgres_data` | ฐานข้อมูลหลัก (ผู้ใช้, โปรเจกต์, ผลสแกน, Credential ที่เข้ารหัส) |
+| `scanner_artifacts` | Artifact และรายงานที่ดึงออกจากงานสแกน |
+| `egress_dynamic` | ไฟล์ Allowlist โดเมนของ Egress Proxy (สร้างใหม่ได้จากข้อมูลในระบบ) |
+
+สำรองฐานข้อมูลด้วย `pg_dump` อย่างสม่ำเสมอ และเก็บ `VAULT_MASTER_KEY` แยกไว้ต่างหาก เพราะถ้าสูญหายจะถอดรหัส Credential ที่บันทึกไว้ไม่ได้
+
+```bash
+docker compose exec -T postgres pg_dump -U scanner gitlab_ci_scanner > backup-$(date +%F).sql
+```
+
+(ปรับชื่อผู้ใช้และชื่อฐานข้อมูลให้ตรงกับ `.env`)
+
+---
+
+## 11. การแก้ปัญหาเบื้องต้น
+
+| อาการ | สาเหตุที่เป็นไปได้ | วิธีแก้ |
+|---|---|---|
+| `api` ขึ้นแต่ตารางไม่มี หรือ error เรื่อง relation | ยังไม่ได้รัน `drizzle-kit push` | ทำตามหัวข้อ 6 |
+| หน้าเว็บเรียก API ไม่ได้ (Network error) | `NEXT_PUBLIC_API_URL` ไม่ตรงกับ URL ที่เบราว์เซอร์ใช้ หรือยังไม่ build ใหม่ | แก้ `.env` แล้ว `docker compose up -d --build web` |
+| งานสแกนล้มเหลวตั้งแต่เริ่ม เกี่ยวกับ network หรือ volume | `JOB_NETWORK_NAME` / `WORKSPACE_VOLUME_NAME` ไม่ตรงกับชื่อโปรเจกต์ | ทำตามหัวข้อ 4 |
+| `egress-proxy` รีสตาร์ตซ้ำ | รอไฟล์ Allowlist ยังไม่มีข้อมูล (รอ 60 วินาทีแล้ว timeout) | ดู `docker compose logs egress-proxy` และตรวจว่า `api` เขียนไฟล์ได้ |
+| `worker` ดึง Docker ไม่ได้ | `docker-proxy` ยังไม่พร้อม หรือ socket ไม่ถูก mount | ดู `docker compose logs docker-proxy` |
+| ส่งผลไป DefectDojo ไม่ได้ | `DEFECTDOJO_URL` หรือ Token ผิด | ตรวจค่าใน `.env` แล้วรีสตาร์ต `api` |
+
+คำสั่งดู log รวมที่มีประโยชน์
+
+```bash
+docker compose logs --tail=200 api worker egress-proxy
+```
+
+---
+
+## 12. รายการตรวจก่อนเปิดใช้งานจริง
+
+- [ ] เปลี่ยน `VAULT_MASTER_KEY`, `JWT_SECRET`, `POSTGRES_PASSWORD` แล้ว และเก็บสำรองไว้ในที่ปลอดภัย
+- [ ] ตั้ง `NEXT_PUBLIC_API_URL` เป็น URL จริง และ build `web` ใหม่แล้ว
+- [ ] ตั้ง `JOB_NETWORK_NAME` และ `WORKSPACE_VOLUME_NAME` ให้ตรงกับชื่อโปรเจกต์
+- [ ] ตั้งค่า `DEFECTDOJO_URL`, `DEFECTDOJO_API_TOKEN`, `SONARQUBE_PUBLIC_URL` ตามระบบจริง
+- [ ] รัน `drizzle-kit push` สำเร็จ และ `/api/health` ตอบสนอง
+- [ ] ตั้ง HTTPS ผ่าน Reverse Proxy แล้ว และปิดพอร์ต `5432`, `6379` จากภายนอก
+- [ ] ตั้ง Backup อัตโนมัติสำหรับ `postgres_data` และ `scanner_artifacts`
+- [ ] ทดสอบสแกนโปรเจกต์ตัวอย่างหนึ่งครั้งจนได้ผลลัพธ์ก่อนส่งให้ผู้ใช้จริง
