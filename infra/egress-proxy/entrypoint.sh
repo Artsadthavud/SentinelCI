@@ -18,6 +18,10 @@ done
 last_hash="$(sha256sum "${ALLOWLIST_FILE}" | awk '{print $1}')"
 echo "[egress-proxy] Loaded initial allowlist (sha256=${last_hash})"
 
+# A PID file left by an unclean stop survives a container restart and makes Squid
+# exit with "Squid is already running". No Squid runs yet at this point, so remove it.
+rm -f /run/squid.pid
+
 # Run Squid as a child process (PID > 1) so `squid -k reconfigure` accepts its PID file
 squid -NYCd 1 &
 SQUID_PID=$!
