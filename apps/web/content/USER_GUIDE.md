@@ -118,6 +118,10 @@
 - หน้า **Template Editor** (`/templates`) จะมีบล็อก `artifacts: paths: [trivy-report.json]` ให้อัตโนมัติในเทมเพลตเริ่มต้น เพื่อให้ได้ไฟล์รายงานตั้งแต่ครั้งแรก
 
 ### 5.4 ส่งต่อไปจัดการต่อใน DefectDojo และ SonarQube
+- **SonarQube หรือ Registry ภายในองค์กร (IP วง Private):** Egress Allowlist ในหน้า `/settings` ใช้กับปลายทางสาธารณะเท่านั้น ปลายทางภายในต้องให้ผู้ดูแล Server เพิ่มชื่อ host ใน `EGRESS_INTERNAL_HOSTS` (ใช้ได้เฉพาะพอร์ต `80`/`443`)
+  - Registry บางตัว (เช่น Harbor) ส่งต่อการดาวน์โหลดไฟล์ไปยัง host ของ Object Storage (เช่น MinIO) ต้องเพิ่มทั้งสอง host ถ้า log แจ้ง `Forbidden` ให้ดูชื่อ host ใน URL ที่ error
+- **`sonar-scanner` กับ SonarQube ภายนอก Docker:** ต้องระบุ Proxy ให้ scanner โดยเพิ่ม `-Dsonar.scanner.proxyHost=egress-proxy -Dsonar.scanner.proxyPort=3128` ในคำสั่ง `sonar-scanner` (ไม่ต้องใส่เมื่อใช้ `http://sonarqube:9000` ของ `dev-sonar`)
+- **ใบรับรอง HTTPS จาก CA ภายในองค์กร:** เครื่องมือสแกนใน Job Container อาจไม่เชื่อถือและแจ้ง error เรื่อง certificate
 - หากระบบเชื่อมต่อ **DefectDojo** ไว้ (ตั้งค่าที่ `/settings` → **External DefectDojo Integration**) ผลสแกนจะถูกส่งขึ้น DefectDojo อัตโนมัติ และจะมีปุ่ม **Open in DefectDojo** เพื่อเข้าไปทำ Triage, Dedupe หรือ Assign งานให้ทีม Dev ต่อได้ทันที
   - **สร้าง Product และ Engagement อัตโนมัติ:** หากปล่อยช่อง **Default Product Name** ว่างไว้ ระบบจะสร้าง Product ใน DefectDojo ตาม **ชื่อ Project ใน SentinelCI** ให้อัตโนมัติ (หากสแกนแบบไม่ผูกโปรเจกต์ จะใช้ Repository ในรูปแบบ `host/owner/repo` แทน) ภายใต้ Product Type `SentinelCI` โดยใช้ **1 Engagement ต่อ 1 Branch** (`CI/CD - <branch>`)
   - **หมายเหตุ:** หากกรอก **Default Product Name** ทุกโปรเจกต์จะรวมลง Product ชื่อเดียวกันนั้น ควรใช้เฉพาะกรณีที่ต้องการรวมผลทั้งหมดไว้ที่เดียว
@@ -192,6 +196,7 @@ sonarqube-scan:
     - PROJECT_LABEL="${SONAR_PROJECT_PREFIX:-${CI_PROJECT_NAME:-my-app}}"
     - PROJECT_KEY="${PROJECT_SLUG}-${SAFE_BRANCH}"
     - echo "${PROJECT_KEY}" > .sonar-project-key
+    # SonarQube ภายนอก Docker: เพิ่ม -Dsonar.scanner.proxyHost=egress-proxy -Dsonar.scanner.proxyPort=3128
     - sonar-scanner -Dsonar.projectKey="${PROJECT_KEY}" -Dsonar.projectName="${PROJECT_LABEL} (${CI_COMMIT_BRANCH:-main})" -Dsonar.sources=. -Dsonar.host.url="${SONAR_HOST_URL}"
   after_script:
     - rm -rf /workspace/.sonar
