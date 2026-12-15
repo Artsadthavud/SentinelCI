@@ -13,6 +13,10 @@
 | [012](./012-compose-fixed-network-volume-names.md) | ชื่อ network/volume ของ Job Container ผูกกับชื่อโฟลเดอร์ ทำให้สแกนล้มเมื่อ clone ลงโฟลเดอร์อื่น — กำหนด `name:` ตายตัวใน compose | S | เปิด |
 | [013](./013-scanner-secret-key-collision-and-scoping.md) | `scanner_secret` ที่ key ซ้ำทับกันแบบสุ่ม + ถูกฉีดให้ทุกสแกนทุกโปรเจกต์ — ขั้นต่ำ: ลำดับแน่นอน+เตือน / เต็ม: ผูกตามโปรเจกต์ | S–M (เต็ม M–L) | เปิด — เต็มรูปแบบต้องถามก่อนแก้ schema |
 | [014](./014-pipeline-template-gitleaks-html-lighter-image.md) | job `gitleaks-html` ใช้ image semgrep เพียงเพื่อรัน python → เปลี่ยนเป็น `python:3.12-alpine` | S | เปิด — ต้องหา Starter Template ต้นทางก่อน |
+| [016](./016-docker-proxy-log-leaks-job-env-secrets.md) | **Secret ของงานสแกน (SONAR_TOKEN ฯลฯ) รั่วเป็น plaintext ใน log ของ docker-proxy** เพราะ dockerode ส่ง Env ใน query string — ย้ายไป body + ล้าง log เดิม | S | เปิด — **เร่งด่วน (ละเมิดกฎ Secrets handling)** ผู้ใช้ต้อง rotate token ที่เคยรั่ว |
+| [017](./017-disk-cleanup-orphan-workspaces-and-retention.md) | ตัวเก็บกวาดดิสก์: workspace กำพร้าตอน worker ล้ม/restart กลางสแกน + อายุของ artifacts + วิธีล้าง image เก่า | S–M | เปิด — รอตอบคำถามเปิด (ค่าเริ่มต้นอายุ artifacts, ไม่แตะสิทธิ์ docker-proxy) |
+| [018](./018-semgrep-fingerprint-normalize-for-defectdojo.md) | ผล Semgrep ใน DefectDojo ผิด (Active 1 / Mitigated 280) เพราะ fingerprint เป็น `requires login` ซ้ำทุกข้อ — ปรับค่าฝั่ง worker ก่อนส่ง | S | เปิด |
+| [019](./019-defectdojo-test-button-false-negative.md) | ปุ่มทดสอบ DefectDojo แจ้ง 403 กับบัญชีที่ไม่ใช่ admin ทั้งที่ token ใช้ได้ — เปลี่ยน endpoint เป็น `/api/v2/product_types/` | S | เปิด |
 
 ## จอดไว้ (Parked)
 | ข้อ | หัวข้อ | เหตุผล |
