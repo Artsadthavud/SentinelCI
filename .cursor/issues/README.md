@@ -13,6 +13,7 @@
 | [012](./012-compose-fixed-network-volume-names.md) | ชื่อ network/volume ของ Job Container ผูกกับชื่อโฟลเดอร์ ทำให้สแกนล้มเมื่อ clone ลงโฟลเดอร์อื่น — กำหนด `name:` ตายตัวใน compose | S | เปิด |
 | [013](./013-scanner-secret-key-collision-and-scoping.md) | `scanner_secret` ที่ key ซ้ำทับกันแบบสุ่ม + ถูกฉีดให้ทุกสแกนทุกโปรเจกต์ — ขั้นต่ำ: ลำดับแน่นอน+เตือน / เต็ม: ผูกตามโปรเจกต์ | S–M (เต็ม M–L) | เปิด — เต็มรูปแบบต้องถามก่อนแก้ schema |
 | [014](./014-pipeline-template-gitleaks-html-lighter-image.md) | job `gitleaks-html` ใช้ image semgrep เพียงเพื่อรัน python → เปลี่ยนเป็น `python:3.12-alpine` | S | เปิด — ต้องหา Starter Template ต้นทางก่อน |
+| [015](./015-clone-ignore-paths.md) | clone ล้มเมื่อมีไฟล์ชื่อยาวเกิน 255 ไบต์ (เช่นชื่อภาษาไทย) และแก้ repo ไม่ได้ — เพิ่ม "Ignore paths" ให้ Worker clone แบบ sparse-checkout ข้าม path ที่กำหนด | M (แบ่ง 1–2 sessions) | เปิด — รอตอบคำถามเปิด + อนุมัติแก้ schema (คอลัมน์ nullable) |
 
 ## จอดไว้ (Parked)
 | ข้อ | หัวข้อ | เหตุผล |
