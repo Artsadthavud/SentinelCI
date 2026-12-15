@@ -13,7 +13,6 @@
 | [012](./012-compose-fixed-network-volume-names.md) | ชื่อ network/volume ของ Job Container ผูกกับชื่อโฟลเดอร์ ทำให้สแกนล้มเมื่อ clone ลงโฟลเดอร์อื่น — กำหนด `name:` ตายตัวใน compose | S | เปิด |
 | [013](./013-scanner-secret-key-collision-and-scoping.md) | `scanner_secret` ที่ key ซ้ำทับกันแบบสุ่ม + ถูกฉีดให้ทุกสแกนทุกโปรเจกต์ — ขั้นต่ำ: ลำดับแน่นอน+เตือน / เต็ม: ผูกตามโปรเจกต์ | S–M (เต็ม M–L) | เปิด — เต็มรูปแบบต้องถามก่อนแก้ schema |
 | [014](./014-pipeline-template-gitleaks-html-lighter-image.md) | job `gitleaks-html` ใช้ image semgrep เพียงเพื่อรัน python → เปลี่ยนเป็น `python:3.12-alpine` | S | เปิด — ต้องหา Starter Template ต้นทางก่อน |
-| [015](./015-clone-ignore-paths.md) | clone ล้มเมื่อมีไฟล์ชื่อยาวเกิน 255 ไบต์ (เช่นชื่อภาษาไทย) และแก้ repo ไม่ได้ — เพิ่ม "Ignore paths" ให้ Worker clone แบบ sparse-checkout ข้าม path ที่กำหนด | M (แบ่ง 1–2 sessions) | เปิด — รอตอบคำถามเปิด + อนุมัติแก้ schema (คอลัมน์ nullable) |
 
 ## จอดไว้ (Parked)
 | ข้อ | หัวข้อ | เหตุผล |
@@ -23,6 +22,7 @@
 ## เสร็จแล้ว (Done)
 | ข้อ | หัวข้อ | หมายเหตุ |
 |---|---|---|
+| [015](./done/015-clone-ignore-paths.md) | กำหนด "Ignore paths" ตอน clone (sparse-checkout) เพื่อข้ามไฟล์/โฟลเดอร์ที่ checkout ไม่ได้ เช่น ชื่อไฟล์ยาวเกิน 255 ไบต์ | เพิ่ม `normalizeIgnorePaths`/`buildSparseCheckoutContent` ใน pipeline-core (13 tests), `safeGitClone` รับ `ignorePaths` + `checkoutWithIgnorePaths` + hint เมื่อ `Filename too long` (6 tests กับ git จริง), คอลัมน์ nullable `projects.ignore_paths` และ `scans.ignore_paths`, API `/api/scans` และ `/api/projects`, ช่อง textarea ใน `/scans/new` และฟอร์มโปรเจกต์, อัปเดตคู่มือ `/guide`; ข้อจำกัด: Gitleaks อ่านจาก git objects อาจยังเห็น path ที่ข้าม; ยังไม่ได้ตรวจ UI ที่ ~375px ด้วย browser |
 | [009](./done/009-project-groups-and-git-repo-import.md) | Project Groups และนำเข้า Repository จาก Git Provider ด้วย Personal Access Token | เพิ่มตาราง `project_groups` + `projects.group_id`, API CRUD `/api/project-groups`, `POST /api/git/provider-repos` (GitHub/GitLab/Self-Hosted + SSRF guard + 7 unit tests), `POST /api/projects/bulk-import` (รองรับ Auto-group ตาม Namespace), UI `/projects` แบบ Filter Pills + Group Manager + Import Wizard (responsive 375px), อัปเดตคู่มือ `/guide` |
 | [008](./done/008-engagement-report-export.md) | ดาวน์โหลดรายงานระดับ Engagement หลายรูปแบบ (HTML / PDF / CSV) จาก SentinelCI | เพิ่ม `GET /api/scans/:id/engagement-report?format=html|pdf|csv` ดึงข้อมูลจาก DefectDojo API v2 (พร้อม pagination, XSS escape, CSV formula injection protection, UTF-8 BOM, PDF ด้วย `pdfkit` + 11 unit tests), ปุ่ม **Report HTML / PDF / CSV** บน `/scans/[id]`, ทดสอบ E2E กับ DefectDojo จริงและ ~375px แล้ว, อัปเดตคู่มือ `/guide` (ไม่ทำ Excel/JSON ตามที่ผู้ใช้เลือก) |
 | [007](./done/007-sonarqube-results-to-defectdojo.md) | ส่งผล SonarQube เข้า DefectDojo อัตโนมัติผ่าน Pipeline (Generic Findings Import จาก `sonarqube-issues.json`) | `sonarqube-issues.json` ไม่ถูกส่งเข้า DefectDojo มาก่อน → ตอนนี้ Worker สร้าง payload `dojo-generic.json` แล้วส่ง Test `SonarQube` อัตโนมัติ (+ retry, dedupe ด้วย key ของ SonarQube), E2E ผ่านกับ DefectDojo จริง, อัปเดตคู่มือ `/guide` |
