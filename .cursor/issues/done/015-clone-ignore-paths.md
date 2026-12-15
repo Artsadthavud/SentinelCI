@@ -13,7 +13,7 @@ fatal: unable to checkout working tree
 - ต้องการให้ SentinelCI กำหนด path ที่ "ไม่ต้องดึงลง workspace" ได้เอง
 
 ## ข้อเสนอ (แนวทางที่แนะนำ)
-เพิ่มรายการ **Ignore paths** (รูปแบบ path แบบ gitignore ที่อิงจาก root ของ repo เช่น `IPS/Layouts/UserManual/`) แล้วให้ `safeGitClone` ([apps/worker/src/clone.ts](../../apps/worker/src/clone.ts)) clone แบบ **sparse-checkout** ที่ข้าม path เหล่านั้น:
+เพิ่มรายการ **Ignore paths** (รูปแบบ path แบบ gitignore ที่อิงจาก root ของ repo เช่น `IPS/Layouts/UserManual/`) แล้วให้ `safeGitClone` ([apps/worker/src/clone.ts](../../../apps/worker/src/clone.ts)) clone แบบ **sparse-checkout** ที่ข้าม path เหล่านั้น:
 
 1. `git clone --depth 1 --no-recurse-submodules --no-checkout --branch <b> -- <url> <dir>` (เดิมมีอยู่แล้ว แค่เติม `--no-checkout`)
 2. `git config core.sparseCheckout true` แล้วเขียน `.git/info/sparse-checkout` เป็นไฟล์ (ไม่ส่ง pattern ผ่าน argument เพื่อกัน argument injection) เนื้อหา:
